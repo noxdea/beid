@@ -2,9 +2,12 @@
 
 module Beid
   module Editing
-    INLINE_CONTAINERS = %i[paragraph heading footnote_definition table_cell].freeze
+    INLINE_TYPES = %i[
+      text softbreak linebreak code_span html_inline link image emphasis strong strikethrough footnote_reference
+      task_checkbox table_cell
+    ].freeze
     BLOCK_MARKER = /\#{1,6}(?:\s|\z)|[-+](?:\s|\z)|:::|=+[ \t]*(?:[\r\n]|\z)|(?=[|: \t]*-)[|:-][|: \t-]*(?:[\r\n]|\z)/
-    private_constant :INLINE_CONTAINERS, :BLOCK_MARKER
+    private_constant :INLINE_TYPES, :BLOCK_MARKER
 
     def self.replace(document, node, markdown)
       document.range_of(node)
@@ -116,13 +119,20 @@ module Beid
       raise ArgumentError, "cannot move a node relative to itself" if node.equal?(target)
       raise ArgumentError, "move ranges overlap" if source_range.begin < target_range.end && target_range.begin < source_range.end
 
+      return document if in_place?(document, node, target, after: !before)
+
       source = document.source.b
       moved = source.byteslice(source_range)
       remainder = source.byteslice(0...source_range.begin) + source.byteslice(source_range.end..-1).to_s
       destination = before ? target_range.begin : target_range.end
       destination -= source_range.size if source_range.end <= destination
       result = remainder.byteslice(0...destination) + moved + remainder.byteslice(destination..-1).to_s
-      parse_result(document, result)
+      return parse_result(document, result) if INLINE_TYPES.include?(node.type) || INLINE_TYPES.include?(target.type)
+
+      exact = Document.parse(result.force_encoding(document.source.encoding), **document.options)
+      return exact if exact.valid? && blocks_kept?(document, exact, node, target)
+
+      parse_result(document, move_with_separators(document, node, target, after: !before))
     end
 
     def self.insert(document, node, markdown, after:)
@@ -192,14 +202,115 @@ module Beid
     end
     private_class_method :inside_table?
 
+    def self.ancestors_of(document, node)
+      document.nodes_at(node.range.begin).take_while { |entry| !entry.equal?(node) }
+    end
+    private_class_method :ancestors_of
+
+    # Whether a move left every block as it was, apart from the containers it took place in.
+    def self.blocks_kept?(document, result, node, target)
+      containers = [ancestors_of(document, node), ancestors_of(document, target)]
+      expected = block_outline(document, document.root, 0, except: [node, *containers.flatten(1)]) +
+        block_outline(document, node, containers.last.length)
+      found = block_outline(result, result.root, 0).tally
+      expected.tally.all? { |block, count| found.fetch(block, 0) >= count }
+    end
+    private_class_method :blocks_kept?
+
+    def self.block_outline(document, root, depth, except: [])
+      pending = [[root, depth]]
+      outline = []
+      while (node, depth = pending.pop)
+        next if INLINE_TYPES.include?(node.type) || node.equal?(except.first)
+
+        outline << [depth, node.type, document.source.byteslice(node.range)] if except.none? { |entry| entry.equal?(node) }
+        node.children.each { |child| pending << [child, depth + 1] }
+      end
+      outline
+    end
+    private_class_method :block_outline
+
+    def self.in_place?(document, node, target, after:)
+      left, right = after ? [target, node] : [node, target]
+      left.range.end <= right.range.begin && !INLINE_TYPES.include?(node.type) &&
+        ancestors_of(document, node).last.equal?(ancestors_of(document, target).last) &&
+        document.source.byteslice(left.range.end...content_start(right)).match?(/\A[ \t>\r\n]*\z/)
+    end
+    private_class_method :in_place?
+
+    # Moves whole lines, and parts the blocks that meet with a blank line where there is none yet.
+    def self.move_with_separators(document, node, target, after:)
+      newline = newline_for(document.source)
+      source = document.source.b
+      source += newline unless source.end_with?("\r", "\n")
+      last, target_last = [node, target].map do |entry|
+        entry.range.end == document.source.bytesize ? source.bytesize : entry.range.end
+      end
+      prefix, node_prefix = [target, node].map { |entry| container_prefix(document, entry) }
+      blank, node_blank = [[target, prefix], [node, node_prefix]].map do |entry, entry_prefix|
+        [node, entry].all? { |item| %i[list_item table_row].include?(item.type) } ? "" : entry_prefix.rstrip + newline
+      end
+      first = line_start(document, node)
+      slot = after ? target_last : line_start(document, target)
+      moved = source.byteslice(content_start(node)...last)
+      gap = first == content_start(node) ? ->(text) { fill_marker(text, node_prefix, newline) } : :itself.to_proc
+
+      # A target on the line of its list marker leaves that line to the moved block.
+      beside_marker = !after && slot == content_start(target) && !prefix.empty?
+      moved = prefix + moved unless beside_marker
+      opening = beside_marker ? prefix : ""
+      parts = if slot <= first
+        [[source.byteslice(0...slot), blank], [moved, blank], [opening + source.byteslice(slot...first), blank],
+         [gap.call(source.byteslice(last..)), node_blank]]
+      else
+        [[source.byteslice(0...first), blank], [gap.call(source.byteslice(last...slot)), node_blank], [moved, blank],
+         [opening + source.byteslice(slot..), blank]]
+      end
+      parts.reduce("".b) { |left, (right, separator)| join_lines(left, right, separator) }
+    end
+    private_class_method :move_with_separators
+
+    # The text after a block that shared its line with a list marker, which the next block now fills.
+    def self.fill_marker(text, prefix, newline)
+      return text if prefix.empty?
+
+      following = text.sub(/\A(?:[ \t>]*(?:\r\n|\r|\n))+/n, "")
+      following.start_with?(prefix) ? following.byteslice(prefix.bytesize..) : newline + text
+    end
+    private_class_method :fill_marker
+
+    # A left part that does not end its line is a list marker waiting for its content.
+    def self.join_lines(left, right, blank)
+      last_line = left.byteslice(((left.chomp.rindex(/[\r\n]/n) || -1) + 1)..)
+      apart = [last_line, right].any? { |text| text.match?(/\A[ \t>]*(?:[\r\n]|\z)/n) }
+      apart || !left.end_with?("\r", "\n") ? left + right : left + blank + right
+    end
+    private_class_method :join_lines
+
+    def self.line_start(document, node)
+      prefix = line_prefix(document, node)
+      prefix.match?(/\A[ \t>]*\z/) ? content_start(node) - prefix.bytesize : content_start(node)
+    end
+    private_class_method :line_start
+
+    def self.line_prefix(document, node)
+      document.source.byteslice(0...content_start(node))[/[^\r\n]*\z/]
+    end
+    private_class_method :line_prefix
+
+    # The range of a nested list covers the indentation before its first marker.
+    def self.content_start(node)
+      node = node.children.first if %i[list ordered_list].include?(node.type)
+      node.range.begin
+    end
+    private_class_method :content_start
+
     # The quote markers and indentation that keep a new line inside the node's containers.
     def self.container_prefix(document, node)
-      ancestors = document.nodes_at(node.range.begin).take_while { |entry| !entry.equal?(node) }
-      return "" if ancestors.any? { |entry| INLINE_CONTAINERS.include?(entry.type) }
-      return "" unless ancestors.any? { |entry| %i[block_quote list_item].include?(entry.type) }
+      return "" if INLINE_TYPES.include?(node.type)
+      return "" unless ancestors_of(document, node).any? { |entry| %i[block_quote list_item].include?(entry.type) }
 
-      line = document.source.byteslice(0...node.range.begin)[/[^\r\n]*\z/]
-      line.gsub(/[^>\s]/, " ")
+      line_prefix(document, node).gsub(/[^>\s]/, " ")
     end
     private_class_method :container_prefix
 

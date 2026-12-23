@@ -662,6 +662,35 @@ RSpec.describe Beid do
       expect(moved.to_s).to include("A **bold** paragraph.\n# Title\n")
     end
 
+    def moved(source, type, index, **target)
+      parsed = Beid::Document.parse(source)
+      blocks = parsed.each_node(type).to_a
+      described_class.move(parsed, blocks[index], **target.transform_values { |position| blocks[position] }).to_s
+    end
+
+    it "keeps moved blocks apart from the blocks they meet" do
+      expect(moved("a\n\nb\n\nc", :paragraph, 0, after: 2)).to eq("\nb\n\nc\n\na\n")
+      expect(moved("a\r\n\r\nb", :paragraph, 1, before: 0)).to eq("b\r\n\r\na\r\n\r\n")
+      expect(moved("- a\n- b", :list_item, 1, before: 0)).to eq("- b\n- a\n")
+      expect(moved("| a |\n| - |\n| 1 |\n| 2 |", :table_row, 2, before: 1)).to eq("| a |\n| - |\n| 2 |\n| 1 |\n")
+
+      parsed = Beid::Document.parse("a\n# h\nb\n")
+      first, heading, = parsed.root.children
+      expect(described_class.move(parsed, heading, before: first).to_s).to eq("# h\n\na\n\nb\n")
+    end
+
+    it "moves a block within its quote or list item" do
+      expect(moved("> a\n>\n> b\n>\n> c\n", :paragraph, 2, before: 0)).to eq("> c\n>\n> a\n>\n> b\n>\n")
+      expect(moved("- a\n\n  b\n\n  c\n", :paragraph, 0, after: 1)).to eq("- b\n\n  a\n\n  c\n")
+      expect(moved("- a\n\n  b\n", :paragraph, 1, before: 0)).to eq("- b\n\n  a\n\n")
+      expect(moved("- a\n  - b\n  - c\n", :list_item, 2, before: 1)).to eq("- a\n  - c\n  - b\n")
+    end
+
+    it "leaves a block that is already in place" do
+      expect(moved("a\n\nb", :paragraph, 1, after: 0)).to eq("a\n\nb")
+      expect(moved("a\n\nb", :paragraph, 0, before: 1)).to eq("a\n\nb")
+    end
+
     it "sets heading, link, and directive attributes by replacing only their ranges" do
       heading = document.root.children.first
       link = document.root.children.flat_map(&:children).find { |node| node.type == :link }
@@ -727,6 +756,13 @@ RSpec.describe Beid do
       expect(described_class.insert_before(parsed, nested, "* x").to_s).to eq("- a\n  - x\n  - b\n\n> c\n")
       expect(described_class.insert_after(parsed, quoted, "d\n\ne").to_s).to eq("- a\n  - b\n\n> c\n>\n> d\n>\n> e")
       expect(described_class.insert_before(parsed, quoted, "d").to_s).to eq("- a\n  - b\n\n> d\n>\n> c\n")
+    end
+
+    it "keeps an insertion beside a nested list inside its list item" do
+      parsed = Beid::Document.parse("- a\n  - b\n")
+      list = parsed.each_node(:list).to_a.last
+
+      expect(described_class.insert_after(parsed, list, "c").to_s).to eq("- a\n  - b\n\n  c")
     end
 
     it "separates an insertion from a final line without a line ending" do

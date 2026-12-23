@@ -274,9 +274,12 @@ moved.to_s # => "\nBody.\n# Title\n"
 ```
 
 `remove` deletes exactly the node range, leaving surrounding blank lines in
-place. `move` copies the exact source bytes without adding separators or
-reindentation. Check the returned source when moving content between blocks
-or containers; adjacency can change how Markdown is parsed.
+place. `move` copies the exact source bytes. When a block would run into its new
+neighbors, or its old neighbors into each other, `move` parts them with a blank
+line, or a line ending between list items or table rows. It does not reindent
+the lines of a block that moves to another container, and no blank line keeps
+apart two lists with the same marker, or a list and indented code after it.
+Check the returned source in those cases.
 Specify exactly one of `before:` or `after:`. Moving relative to the same node
 or to an overlapping node, including its parent or child, raises `ArgumentError`.
 

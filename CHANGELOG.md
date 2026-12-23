@@ -13,6 +13,7 @@
 - Keep `Editing.replace_text` replacements literal at the start of a block, in table cells, and in code spans that begin or end with a backtick, and keep the target of shortcut reference links.
 - Write destinations with spaces in angle brackets instead of an escape that Markdown does not support.
 - Decode numeric character references, the HTML 4 names, and `&apos;` in text, destinations, titles, and info strings, and unescape info strings.
+- Part blocks with a blank line when `Editing.move` would merge them, and keep moves inside a block quote or list item in their container.
 - Keep insertions inside their list item or block quote, and separate them from a final line without a line ending.
 
 ## 0.1.0 - 2026-09-23
