@@ -520,6 +520,23 @@ RSpec.describe Beid do
         .to eq([[:footnote_definition, ["one", nil, "two"]], [:footnote_definition, ["three"]]])
     end
 
+    it "keeps blocks indented after a blank line in their footnote definition" do
+      source = "[^a]: one\n\n    two\n    three\n\n    - x\n\n        code\n\nafter\n"
+      footnote, after = described_class.parse(source).root.children
+
+      expect(footnote.children.map(&:type)).to eq(%i[text paragraph list])
+      expect(source.byteslice(footnote.range)).to eq(source.delete_suffix("\nafter\n"))
+      expect(source.byteslice(footnote.attributes[:content_range])).to eq("one")
+      expect(footnote.children[1].children.map(&:text)).to eq(["two", nil, "three"])
+      expect(after.type).to eq(:paragraph)
+      expect(described_class.parse(source, gfm: false).root.children.map(&:type)).to eq(%i[link_definition code_block paragraph])
+    end
+
+    it "starts the next item of a list after an empty item" do
+      list = described_class.parse("*\n\n  * a\n").root.children
+      expect(list.map { |node| [node.type, node.children.length] }).to eq([[:list, 2]])
+    end
+
     it "recognizes strikethrough with one or two matching tildes" do
       paragraph = described_class.parse("~a~ ~~b~~ ~c~~ ~~~d~~~ x\n").root.children.first
 
@@ -684,6 +701,7 @@ RSpec.describe Beid do
       expect(moved("- a\n\n  b\n\n  c\n", :paragraph, 0, after: 1)).to eq("- b\n\n  a\n\n  c\n")
       expect(moved("- a\n\n  b\n", :paragraph, 1, before: 0)).to eq("- b\n\n  a\n\n")
       expect(moved("- a\n  - b\n  - c\n", :list_item, 2, before: 1)).to eq("- a\n  - c\n  - b\n")
+      expect(moved("[^f]: a\n\n    b\n\n    c", :paragraph, 1, before: 0)).to eq("[^f]: a\n\n    c\n\n    b\n\n")
     end
 
     it "leaves a block that is already in place" do

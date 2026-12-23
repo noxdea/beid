@@ -16,6 +16,7 @@ module Beid
     HTML_BLOCK_START = %r{\A\ {0,3}<(?:!--|\?|!\[CDATA\[|![A-Z]|(?:script|pre|style|textarea)(?:[\ \t>]|\z)|/?(?:#{HTML_BLOCK_TAGS})(?:[\ \t]|/?>|\z))}i
     DIV = /\A {0,3}:::[ \t]*([^ \t]*)[ \t]*\z/
     FOOTNOTE = /\A {0,3}\[\^([^\]]+)\]:[ \t]*/
+    FOOTNOTE_INDENT = 4
     HEADING = /\A {0,3}(\#{1,6})(?:[ \t]+|\z)/
     LIST_MARKER = /\A([ \t]*)([-+*]|\d{1,9}[.)])(?=[ \t]|\z)/
     NESTED_MARKERS = /\A(?: {0,3}(?:> ?|(?:[-+*]|\d{1,9}[.)])(?:[ \t]{1,4}(?![ \t])|[ \t]|\z)))*/
@@ -138,11 +139,10 @@ module Beid
     end
 
     def build(draft, references)
-      children = if (inline = draft.inline)
-        InlineParser.new(inline.text, inline.offset, gfm: @gfm, references: references, lines: inline.lines,
-                         table_cell: inline.table_cell).parse
-      else
-        draft.children.map { |child| build(child, references) }
+      children = draft.children.map { |child| build(child, references) }
+      if (inline = draft.inline)
+        children = InlineParser.new(inline.text, inline.offset, gfm: @gfm, references: references, lines: inline.lines,
+                                    table_cell: inline.table_cell).parse + children
       end
       Node.new(type: draft.type, range: draft.range, marker: draft.marker, attributes: draft.attributes, children: children)
     end
@@ -286,44 +286,46 @@ module Beid
                      start: marker[/\A\d+/]&.to_i, task: !!task, checked: task && task[1] != " " }
 
       lines = [line]
+      index = collect_container(index + 1, lines, content_indent)
+      finish = @lines[index - 1].finish
+      following = index
+      following += 1 while following < @lines.length && @lines[following].blank?
+      index = following if following < @lines.length && same_list?(list_marker(@lines[following]), initial)
+
+      children = [checkbox, *parse_nested(lines)].compact
+      [make(:list_item, first.start, finish, marker: marker, attributes: attributes, children: children), index]
+    end
+
+    # Adds the lines that belong to a container indented by columns, up to its last line with content.
+    def collect_container(index, lines, columns)
       paragraph = ParagraphState.new(false)
-      track_paragraph(paragraph, line.text)
-      finish = first.finish
-      index += 1
+      track_paragraph(paragraph, lines.last.text)
       while index < @lines.length
         line = @lines[index]
         if line.blank?
           following = index
           following += 1 while following < @lines.length && @lines[following].blank?
-          break if following == @lines.length
+          break if following == @lines.length || leading_width(@lines[following]) < columns || lines.all?(&:blank?)
 
-          indented = leading_width(@lines[following]) >= content_indent
-          if indented && lines.any? { |entry| !entry.blank? }
-            lines.concat(@lines[index...following].map { |blank| strip_line(blank, 0, 0, content_indent) })
-            track_paragraph(paragraph, "")
-            index = following
-            next
-          end
-          index = following if !indented && same_list?(list_marker(@lines[following]), initial)
-          break
+          lines.concat(@lines[index...following].map { |blank| strip_line(blank, 0, 0, columns) })
+          track_paragraph(paragraph, "")
+          index = following
+          next
         end
 
         if line.lazy
           lines << lazy_line(line)
-        elsif leading_width(line) >= content_indent
-          lines << strip_line(line, 0, 0, content_indent)
+        elsif leading_width(line) >= columns
+          lines << strip_line(line, 0, 0, columns)
           track_paragraph(paragraph, lines.last.text)
         elsif paragraph.open && lazy_continuation?(line)
           lines << lazy_line(line)
         else
           break
         end
-        finish = line.finish
         index += 1
       end
-
-      children = [checkbox, *parse_nested(lines)].compact
-      [make(:list_item, first.start, finish, marker: marker, attributes: attributes, children: children), index]
+      index
     end
 
     def parse_nested(lines)
@@ -506,9 +508,15 @@ module Beid
       index += 1 while continues_paragraph?(index)
       start = line.start + match[0].bytesize
       content = trim_end(@source.byteslice(start...@lines[index - 1].finish))
+      blocks = []
+      if nestable? && @lines[index]&.blank?
+        lines = @lines[(index - 1)..(index - 1)]
+        index = collect_container(index, lines, FOOTNOTE_INDENT)
+        blocks = parse_nested(lines.drop(1))
+      end
       [make(:footnote_definition, line.start, @lines[index - 1].finish, marker: "[^#{match[1]}]:",
             attributes: { identifier: match[1], content_range: source_range(start, start + content.bytesize) },
-            inline: Inline.new(@parent && self, content, start)), index]
+            inline: Inline.new(@parent && self, content, start), children: blocks), index]
     end
 
     def parse_heading(index)

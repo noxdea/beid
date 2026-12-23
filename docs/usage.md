@@ -196,7 +196,8 @@ updated.to_s # => "# A \\*literal\\* title\n"
 Supported types are `:text`, `:heading`, `:paragraph`, `:footnote_definition`,
 `:link`, `:image`, `:emphasis`, `:strong`, `:strikethrough`, and `:code_span`.
 The operation replaces all inner content, so nested formatting within the
-replaced region is removed. Link and image replacements change the label;
+replaced region is removed. In a footnote definition, that is its first
+paragraph; indented blocks that follow stay. Link and image replacements change the label;
 a shortcut or collapsed reference link keeps its reference and becomes a full
 one, and autolinks do not expose a replaceable label range. Code-span replacements grow
 their backtick delimiters when needed. Other node types raise `ArgumentError`.

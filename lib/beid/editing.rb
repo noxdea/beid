@@ -308,7 +308,7 @@ module Beid
     # The quote markers and indentation that keep a new line inside the node's containers.
     def self.container_prefix(document, node)
       return "" if INLINE_TYPES.include?(node.type)
-      return "" unless ancestors_of(document, node).any? { |entry| %i[block_quote list_item].include?(entry.type) }
+      return "" unless ancestors_of(document, node).any? { |entry| %i[block_quote list_item footnote_definition].include?(entry.type) }
 
       line_prefix(document, node).gsub(/[^>\s]/, " ")
     end
