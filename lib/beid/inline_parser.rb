@@ -19,6 +19,16 @@ module Beid
       "<![CDATA[" => /<!\[CDATA\[.*?\]\]>/m
     }.freeze
     HTML_DECLARATION = /<![A-Za-z][^>]*>/
+    BARE_LINK = /[Hh][Tt][Tt][Pp][Ss]?:\/\/|www\.|@/
+    BARE_HOST = /[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]*/
+    EMAIL_HOST = /(?>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)(?<![_-])(?!@)/
+    LETTERS = [*"A".."Z", *"a".."z"].join.bytes.freeze
+    ALPHANUMERICS = [*LETTERS, *"0123456789".bytes].freeze
+    EMAIL_NAME = [*ALPHANUMERICS, *"._+-".bytes].freeze
+    BEFORE_WWW = " \t\r\n*_~(".bytes.freeze
+    CLOSING_PUNCTUATION = "?!.,:*_~'\"".bytes.freeze
+    private_constant :BARE_LINK, :BARE_HOST, :EMAIL_HOST, :LETTERS, :ALPHANUMERICS, :EMAIL_NAME, :BEFORE_WWW,
+      :CLOSING_PUNCTUATION
     LINK_SPACE = /[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?/
     LINK_LABEL = /\[((?:[^\\\[\]]|\\.){0,999})\]/m
     LINK_TITLES = {
@@ -82,6 +92,66 @@ module Beid
       label.gsub(/[[:space:]]+/, " ").strip.downcase(:fold)
     end
 
+    # Finds GFM's extended autolinks by their characters alone; the caller drops those that lie
+    # inside other syntax. Returns each byte range with what its destination adds in front.
+    # Text in another encoding than UTF-8 has none unless it is ASCII.
+    def self.bare_links(text)
+      return [] unless ["://", "www.", "@"].any? { |mark| text.include?(mark) } && (text.encoding == Encoding::UTF_8 || text.ascii_only?)
+
+      scanner = StringScanner.new(text)
+      links = []
+      while scanner.skip_until(BARE_LINK)
+        first = scanner.pos - scanner.matched_size
+        links << case scanner.matched
+        when "@" then [email_range(scanner, first, links.last ? links.last.first.end : 0), "mailto:"]
+        when "www." then [(url_range(scanner, first) if first.zero? || BEFORE_WWW.include?(text.getbyte(first - 1))), "http://"]
+        else [(url_range(scanner, first) if first.zero? || !LETTERS.include?(text.getbyte(first - 1))), ""]
+        end
+        links.pop unless links.last.first
+      end
+      links
+    end
+
+    def self.url_range(scanner, first)
+      host = scanner.scan(BARE_HOST)
+      return if host.nil? || host[/\A.*[^_.]/m].split(".").last(2).any? { |label| label.include?("_") }
+
+      scanner.skip(/[^[:space:]<]+/)
+      first...(first + url_size(scanner.string.byteslice(first...scanner.pos)))
+    end
+    private_class_method :url_range
+
+    # Without the punctuation, unbalanced parentheses, and character references that end it.
+    def self.url_size(url)
+      unopened = url.count(")") - url.count("(")
+      finish = url.bytesize
+      loop do
+        byte = url.getbyte(finish - 1)
+        if byte == 0x3b
+          name = finish - 1
+          name -= 1 while ALPHANUMERICS.include?(url.getbyte(name - 1))
+          finish = name < finish - 1 && url.getbyte(name - 1) == 0x26 ? name - 1 : finish - 1
+        elsif CLOSING_PUNCTUATION.include?(byte) || (byte == 0x29 && unopened.positive?)
+          unopened -= 1 if byte == 0x29
+          finish -= 1
+        else
+          return finish
+        end
+      end
+    end
+    private_class_method :url_size
+
+    def self.email_range(scanner, at, limit)
+      text = scanner.string
+      first = at
+      first -= 1 while first > limit && EMAIL_NAME.include?(text.getbyte(first - 1))
+      first += 1 while first < at && !ALPHANUMERICS.include?(text.getbyte(first))
+      return if first == at || (first.positive? && "/@".bytes.include?(text.getbyte(first - 1))) || !scanner.skip(EMAIL_HOST)
+
+      first...scanner.pos
+    end
+    private_class_method :email_range
+
     # `lines` maps offsets back to the document when the text is not contiguous there.
     def initialize(source, base_offset, gfm: true, references: {}, lines: nil, table_cell: false)
       @source, @base_offset, @gfm, @references, @lines = source, base_offset, gfm, references, lines
@@ -90,12 +160,14 @@ module Beid
       @brackets = []
       @inactive_brackets = 0
       @unclosed_html = []
+      @plain_finish = 0
     end
 
     def parse
       return [] unless @source && !@source.empty? && @source.valid_encoding?
 
       @scanner = StringScanner.new(@source)
+      @bare_links = @gfm ? InlineParser.bare_links(@source) : []
       scan_piece until @scanner.eos?
       resolve_emphasis(@pieces)
     end
@@ -104,6 +176,8 @@ module Beid
 
     def scan_piece
       first = @scanner.pos
+      return if @bare_links.any? && scan_bare_link(first)
+
       if (plain = @scanner.scan(PLAIN))
         push_text(first)
         @previous = plain[-1]
@@ -120,6 +194,34 @@ module Beid
       else scan_delimiter(first)
       end
       @previous = @source.byteslice(@scanner.pos - 1, 1)
+    end
+
+    # Consumes a bare link, or the plain text before the next one. As in GitHub's parser, an
+    # open bracket keeps its content free for a link's label.
+    def scan_bare_link(first)
+      @bare_links.shift while @bare_links.any? && @bare_links.first.first.begin < first
+      link, prefix = @bare_links.first
+      return unless link
+      return push_bare_link(link, prefix) if link.begin == first && @brackets.empty?
+
+      # The run of plain text is measured once, however many links divide it.
+      @plain_finish = first + @scanner.match?(PLAIN).to_i if @plain_finish <= first
+      return if @plain_finish == first
+
+      @scanner.pos = link.begin.between?(first + 1, @plain_finish) ? link.begin : @plain_finish
+      push_text(first)
+      @previous = @source.byteslice(first...@scanner.pos)[-1]
+    end
+
+    def push_bare_link(link, prefix)
+      @scanner.pos = link.end
+      label = @source.byteslice(link)
+      label = label.gsub("\\|", "|") if @table_cell
+      child = node(:text, link.begin, link.end, nil, { text: label, literal: true })
+      @pieces << node(:link, link.begin, link.end, nil, {
+        label: label, destination: prefix + label, title: nil, autolink: true, destination_range: range(link.begin, link.end)
+      }, [child])
+      @previous = label[-1]
     end
 
     def push_text(first)

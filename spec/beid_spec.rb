@@ -544,10 +544,34 @@ RSpec.describe Beid do
         .to eq([%w[~ a], %w[~~ b]])
     end
 
+    it "links bare URLs and e-mail addresses with GFM's rules" do
+      links = lambda do |source, **options|
+        described_class.parse(source, **options).each_node(:link).map { |node| node.attributes.values_at(:label, :destination) }
+      end
+      urls = ->(source) { links.call(source).map(&:first) }
+
+      expect(links.call("See https://a.test/x_y_z*q*r, www.b.test, and c.d+e@f.test."))
+        .to eq([%w[https://a.test/x_y_z*q*r https://a.test/x_y_z*q*r], %w[www.b.test http://www.b.test], %w[c.d+e@f.test mailto:c.d+e@f.test]])
+      expect(urls.call("(https://a.test/b_(c)) https://a.test/?q=1&copy; https://a.test/d<b>")).to eq(%w[https://a.test/b_(c) https://a.test/?q=1 https://a.test/d])
+      expect(urls.call("**https://a.test** _http://localhost:3000/x_ \u898bhttps://b.test\u3000c")).to eq(%w[https://a.test http://localhost:3000/x https://b.test])
+      expect(urls.call("xhttps://a.test xwww.a.test http://a_b.test www. a@b a@b.c- /a@b.test `www.a.test`")).to eq([])
+      expect(links.call("[www.a.test](/u) [1] www.b.test")).to eq([%w[www.a.test /u], %w[www.b.test http://www.b.test]])
+      expect(links.call("| a |\n| - |\n| www.a.test/b\\|c |\n")).to eq([%w[www.a.test/b|c http://www.a.test/b|c]])
+      expect(links.call("https://a.test a@b.test", gfm: false)).to eq([])
+
+      source = "\u898b www.a.test.\n"
+      link = described_class.parse(source).each_node(:link).first
+      expect(source.byteslice(link.range)).to eq("www.a.test")
+      expect(link.marker).to be_nil
+      expect(link.children.map(&:text)).to eq(["www.a.test"])
+      expect(described_class.parse("\xE9 www.a.test".b).each_node(:link).to_a).to eq([])
+    end
+
     it "parses hostile nesting and delimiter runs in linear time" do
       size = 2_000
       ["*a " * size, "a **b" * size, "[" * size + "a" + "]" * size, "![[]()" * size, "[a](" * size,
-       "a *b* `c` [d](e) **f** <g@h.i> x\n" * size, "> " * size + "a", "- " * size + "a", "::: a\n" * size,
+       "a *b* `c` [d](e) **f** <g@h.i> x\n" * size,
+       "http://a.b www.c.d e@f.g " * size, "www.x_" * size, "a@" * size, "http://a.b/" + "&a;)" * size, "> " * size + "a", "- " * size + "a", "::: a\n" * size,
        "[a]: /u \"x\n" * size, (0...size).map { |i| "[a#{i}]: /u\n[a#{i}]\n\n" }.join].each do |source|
         started = Process.times.utime
         document = described_class.parse(source)
@@ -560,8 +584,9 @@ RSpec.describe Beid do
     it "keeps node ranges nested and ordered for generated Markdown" do
       random = Random.new(42)
       fragments = ["- ", "1. ", "> ", " ", "    ", "\t", "\n", "\r\n", "\n\n", "a", "\u00e9", "# ", "```", "~~~", "---", "===",
-                   ":::", "::: x", "|", "|-|\n", "[^a]: ", "[r]: /u", "[r]", "<div>", "<!-- c", "-->", "*", "**", "_", "`", "](/u)", "\\", "~"]
-      2_000.times do
+                   ":::", "::: x", "|", "|-|\n", "[^a]: ", "[r]: /u", "[r]", "<div>", "<!-- c", "-->", "*", "**", "_", "`", "](/u)", "\\", "~",
+                   "https://a.b", "www.", "a@b.c", "(", ")", "&amp;", "    x"]
+      3_000.times do
         source = Array.new(random.rand(1..12)) { fragments.sample(random: random) }.join
         document = described_class.parse(source)
         expect(document.to_s).to eq(source)
@@ -734,6 +759,21 @@ RSpec.describe Beid do
       expect(replaced("# a\n", :heading, "1. Intro").to_s).to eq("# 1. Intro\n")
       expect(replaced("&copy; a\n", :text, "&copy; &#65;").each_node(:text).first.text).to eq("&copy; &#65;")
       expect(replaced("a\nb\n", :text, "- x").to_s).to eq("\\- x\nb\n")
+    end
+
+    it "keeps a URL in replacement text from taking in escapes or the Markdown after it" do
+      expect(replaced("a\n", :paragraph, "See https://a.test/b.").to_s).to eq("See https://a.test/b.\n")
+      expect(replaced("a\n", :paragraph, "www.a.test/b_c d_e@f.test").to_s).to eq("www\\.a.test/b\\_c d\\_e\\@f.test\n")
+      edited = replaced("a**b**\n", :text, "https://a.test")
+      expect(edited.to_s).to eq("https\\://a.test**b**\n")
+      expect(edited.each_node(:text).map(&:text)).to eq(%w[https://a.test b])
+    end
+
+    it "changes the destination of a bare link" do
+      parsed = Beid::Document.parse("See www.a.test.\n")
+      link = parsed.each_node(:link).first
+      expect(described_class.set_attribute(parsed, link, :destination, "https://b.test/c").to_s).to eq("See https://b.test/c.\n")
+      expect(described_class.set_attribute(parsed, link, :destination, "ftp://b.test").to_s).to eq("See <ftp://b.test>.\n")
     end
 
     it "keeps replacement text within its table cell, code span, and reference" do

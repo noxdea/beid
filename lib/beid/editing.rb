@@ -54,6 +54,7 @@ module Beid
           end)
       end
       escaped = escape_block_markers(escaped, block_start)
+      escaped = escape_bare_links(document, escaped, range.end) if document.options[:gfm]
       if node.attributes[:reference_label] && document.source.byteslice(range.end...node.range.end).match?(/\A\](?:\[\])?\z/)
         # The label doubles as the reference here, so keep the reference explicit.
         return edit_range(document, node, range.begin...node.range.end, "#{escaped}][#{node.attributes[:reference_label]}]")
@@ -188,6 +189,21 @@ module Beid
     end
     private_class_method :escape_text
 
+    # A bare link takes every character up to the next space literally, so one that would take in
+    # an escape or the Markdown after the text is kept from becoming a link.
+    def self.escape_bare_links(document, escaped, finish)
+      following = document.source.byteslice(finish..)[/\A[^[:space:]<]*/]
+      InlineParser.bare_links(escaped + following).reverse.reduce(escaped) do |text, (range, prefix)|
+        link = escaped.byteslice(range).to_s
+        next text if range.begin >= escaped.bytesize
+        next text if range.end <= escaped.bytesize && !link.include?("\\") && escaped.byteslice([range.begin - 2, 0].max, 2) != "\\_"
+
+        mark = range.begin + link.index({ "" => ":", "http://" => ".", "mailto:" => "@" }.fetch(prefix))
+        text.byteslice(0...mark) + "\\" + text.byteslice(mark..)
+      end
+    end
+    private_class_method :escape_bare_links
+
     # Text at the start of a line would otherwise begin a heading, list, div, table separator, or setext underline.
     def self.escape_block_markers(text, block_start)
       text = text.sub(/\A\s+/, "") if block_start
@@ -319,7 +335,8 @@ module Beid
       if node.attributes[:autolink]
         raise ArgumentError, "autolink destination cannot contain spaces" if value.match?(/\s/)
 
-        return value
+        bare = InlineParser.bare_links(value).first&.first == (0...value.bytesize)
+        return node.marker || bare ? value : "<#{value}>"
       end
 
       escaped = value.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)|&(?=#?[A-Za-z0-9]+;)/) { |character| "\\#{character}" }

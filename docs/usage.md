@@ -33,8 +33,12 @@ string later does not change the document.
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `gfm` | `true` | Recognize extensions such as tables, task lists, strikethrough, and footnotes. |
+| `gfm` | `true` | Recognize extensions such as tables, task lists, strikethrough, footnotes, and bare links. |
 | `front_matter` | `true` | Recognize an initial `---` block terminated by `---` or `...`, retaining its contents as raw text. |
+
+A bare `https://` or `http://` URL, a `www.` address, or an e-mail address is a
+`:link` node with `autolink: true` and no marker. As on GitHub, one inside an
+open `[` stays text, and closing punctuation is not part of the link.
 
 Pass `gfm: false, front_matter: false` to disable those extensions. HTML-comment
 directives and fenced divs are recognized independently of these options.
@@ -200,7 +204,9 @@ replaced region is removed. In a footnote definition, that is its first
 paragraph; indented blocks that follow stay. Link and image replacements change the label;
 a shortcut or collapsed reference link keeps its reference and becomes a full
 one, and autolinks do not expose a replaceable label range. Code-span replacements grow
-their backtick delimiters when needed. Other node types raise `ArgumentError`.
+their backtick delimiters when needed. A URL in the text may become a bare link;
+it is escaped into plain text when the link would take in an escape or the
+Markdown that follows it. Other node types raise `ArgumentError`.
 
 ### Change heading levels and destinations
 
@@ -279,7 +285,8 @@ place. `move` copies the exact source bytes. When a block would run into its new
 neighbors, or its old neighbors into each other, `move` parts them with a blank
 line, or a line ending between list items or table rows. It does not reindent
 the lines of a block that moves to another container, and no blank line keeps
-apart two lists with the same marker, or a list and indented code after it.
+apart two lists with the same marker, or a list or footnote and indented code
+after it.
 Check the returned source in those cases.
 Specify exactly one of `before:` or `after:`. Moving relative to the same node
 or to an overlapping node, including its parent or child, raises `ArgumentError`.
