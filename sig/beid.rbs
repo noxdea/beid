@@ -51,5 +51,18 @@ module Beid
     def self.set_attribute: (Document document, Node node, String | Symbol key, untyped value) -> Document
     def self.set_directive: (Document document, Node node, String | Symbol key, String value) -> Document
     def self.move: (Document document, Node node, ?before: Node?, ?after: Node?) -> Document
+    def self.batch: (Document document) { (Batch batch) -> void } -> Document
+
+    class Batch
+      def initialize: (Document document) -> void
+      def replace: (Node node, String markdown) -> self
+      def replace_text: (Node node, String text) -> self
+      def insert_after: (Node node, String markdown) -> self
+      def insert_before: (Node node, String markdown) -> self
+      def remove: (Node node) -> self
+      def set_attribute: (Node node, String | Symbol key, untyped value) -> self
+      def set_directive: (Node node, String | Symbol key, String value) -> self
+      def apply: () -> Document
+    end
   end
 end

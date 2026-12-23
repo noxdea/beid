@@ -664,6 +664,54 @@ RSpec.describe Beid do
   end
 
   describe Beid::Editing do
+    describe ".batch" do
+      it "applies edits of the original nodes in any order" do
+        document = Beid::Document.parse("# [A](/a)\r\n\r\n- [ ] é [b](/b)\r\n\r\n<!-- layout: x -->\r\n\r\nold\r\n")
+        paragraph = document.root.children.last
+        updated = described_class.batch(document) do |edits|
+          edits.replace(paragraph, "new").insert_after(paragraph, "one").insert_after(paragraph, "two").insert_before(paragraph, "zero")
+          document.each_node(:link) { |link| edits.set_attribute(link, :destination, "/x#{link.attributes[:destination]}") }
+          edits.set_attribute(document.each_node(:list_item).first, :checked, true)
+          edits.set_attribute(document.root.children.first, :level, 2)
+          edits.set_directive(document.each_node(:directive).first, :layout, "y")
+        end
+        expect(updated.to_s).to eq("## [A](/x/a)\r\n\r\n- [x] é [b](/x/b)\r\n\r\n<!-- layout: y -->\r\n\r\nzero\r\n\r\nnew\r\n\r\none\r\n\r\ntwo")
+        expect(document.each_node(:link).first.attributes[:destination]).to eq("/a")
+      end
+
+      it "gives the result of a single edit" do
+        document = Beid::Document.parse("> - a *b*\n>\n> text `c`\n", gfm: false)
+        document.each_node do |node|
+          [[:remove], [:insert_after, "x"], [:insert_before, "x"], [:replace, "x"], [:replace_text, "x"]].each do |name, *arguments|
+            single = described_class.public_send(name, document, node, *arguments)
+          rescue ArgumentError
+            expect { described_class.batch(document) { |edits| edits.public_send(name, node, *arguments) } }.to raise_error(ArgumentError)
+          else
+            batched = described_class.batch(document) { |edits| edits.public_send(name, node, *arguments) }
+            expect([batched.to_s, batched.options]).to eq([single.to_s, single.options])
+          end
+        end
+      end
+
+      it "parses once" do
+        document = Beid::Document.parse("[a](/a)\n" * 50)
+        expect(Beid::Document).to receive(:parse).once.and_call_original
+        described_class.batch(document) { |edits| document.each_node(:link) { |link| edits.set_attribute(link, :destination, "/b") } }
+      end
+
+      it "rejects overlapping edits and foreign nodes, and returns the document when there is nothing to do" do
+        document = Beid::Document.parse("See [a](/a).\n")
+        paragraph, link = document.root.children.first, document.each_node(:link).first
+        [[paragraph, link], [link, paragraph], [link, link]].each do |nodes|
+          expect { described_class.batch(document) { |edits| nodes.each { |node| edits.replace(node, "x") } } }
+            .to raise_error(ArgumentError, /overlap/)
+        end
+        foreign = Beid::Document.parse("x\n").root.children.first
+        expect { described_class.batch(document) { |edits| edits.remove(foreign) } }.to raise_error(ArgumentError, /belong/)
+        expect(described_class.batch(document) { nil }).to equal(document)
+      end
+    end
+
     let(:source) { "# Title\n\nA **bold** paragraph.\n\n- first\n- second\n\n[link](https://old.test)\n\n<!-- layout: one -->\n" }
     let(:document) { Beid::Document.parse(source) }
 

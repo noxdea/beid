@@ -291,6 +291,31 @@ Check the returned source in those cases.
 Specify exactly one of `before:` or `after:`. Moving relative to the same node
 or to an overlapping node, including its parent or child, raises `ArgumentError`.
 
+### Make many edits at once
+
+`batch` collects edits of one document and parses the result once. Every node
+comes from the original document, so there is no need to find nodes again
+between edits:
+
+```ruby
+require "beid"
+
+document = Beid::Document.parse("# [A](/a)\n\nSee [b](/b).\n")
+updated = Beid::Editing.batch(document) do |edits|
+  document.each_node(:link) do |link|
+    edits.set_attribute(link, :destination, "/docs#{link.attributes[:destination]}")
+  end
+  edits.insert_after(document.root.children.last, "The end.")
+end
+updated.to_s # => "# [A](/docs/a)\n\nSee [b](/docs/b).\n\nThe end.\n"
+```
+
+The block's argument has every operation in the table above except `move`,
+without the `document` parameter. Insertions at the same place keep the order of
+their calls. Edits that overlap, such as replacing a paragraph and a link inside
+it, raise `ArgumentError`, and nothing changes. A batch without edits returns the
+original document.
+
 ## Front matter and directives
 
 Front matter is retained as raw text and is never evaluated as YAML:
@@ -372,8 +397,8 @@ CommonMark/GFM tree. Source preservation does not depend on parser coverage;
 fine-grained edits do. Inspect the node and its ranges before applying changes
 to syntax your application has not handled before.
 
-Each edit reparses the entire resulting document. There is no incremental parser,
-batch-edit transaction, or disk-writing API. File I/O and application-level
+Each edit, or batch of edits, reparses the entire resulting document. There is no
+incremental parser or disk-writing API. File I/O and application-level
 validation belong to the caller.
 
 The suite checks exact round trips and valid ranges for all 652 official

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "delegate"
+
 module Beid
   module Editing
     INLINE_TYPES = %i[
@@ -8,6 +10,52 @@ module Beid
     ].freeze
     BLOCK_MARKER = /\#{1,6}(?:\s|\z)|[-+](?:\s|\z)|:::|=+[ \t]*(?:[\r\n]|\z)|(?=[|: \t]*-)[|:-][|: \t-]*(?:[\r\n]|\z)/
     private_constant :INLINE_TYPES, :BLOCK_MARKER
+
+    # Collects edits of one document. Each edit sees the original source, whatever was collected before it.
+    class Batch
+      # Stands in for the document, and takes the splices that an edit would otherwise parse.
+      class Recorder < SimpleDelegator
+        attr_reader :splices
+
+        def splice(first, last, replacement) = (@splices ||= []) << [first, last, replacement.b]
+      end
+      private_constant :Recorder
+
+      def initialize(document) = @document = Recorder.new(document)
+
+      %i[replace replace_text insert_before insert_after remove set_attribute set_directive].each do |name|
+        define_method(name) do |*arguments|
+          Editing.public_send(name, @document, *arguments)
+          self
+        end
+      end
+
+      def apply
+        document = @document.__getobj__
+        source, position = "".b, 0
+        splices = (@document.splices || []).sort_by.with_index { |(first, last, _), index| [first, last, index] }
+        return document if splices.empty?
+
+        original = document.source.b
+        splices.each do |first, last, replacement|
+          raise ArgumentError, "batch edits overlap at byte #{first}" if first < position
+
+          source << original.byteslice(position...first)
+          # An insertion after the last line leaves the end of its own line open.
+          source << Editing.send(:newline_for, original) if first == original.bytesize && original.end_with?("\r", "\n") && !source.end_with?("\r", "\n")
+          source << replacement
+          position = last
+        end
+        Editing.send(:parse_result, document, source << original.byteslice(position..))
+      end
+    end
+
+    # Applies many edits of one document at once, and parses the result once.
+    def self.batch(document)
+      batch = Batch.new(document)
+      yield batch
+      batch.apply
+    end
 
     def self.replace(document, node, markdown)
       document.range_of(node)
@@ -81,8 +129,7 @@ module Beid
       elsif ending
         first = [first, line_start(document, node)].min
       end
-      source = document.source.b
-      parse_result(document, source.byteslice(0...first) + source.byteslice(last..))
+      splice(document, first, last, "")
     end
 
     def self.set_attribute(document, node, key, value)
@@ -166,8 +213,7 @@ module Beid
         offset = range.begin
         insertion = markdown + newline + (node.type == :list_item ? "" : blank) + prefix
       end
-      result = source.byteslice(0...offset) + insertion.b + source.byteslice(offset..-1).to_s
-      parse_result(document, result)
+      splice(document, offset, offset, insertion)
     end
 
     def self.edit(document, node, markdown)
@@ -182,10 +228,16 @@ module Beid
         raise ArgumentError, "edit range must be within the node"
       end
 
-      source = document.source.b
-      result = source.byteslice(0...range.begin) + replacement.b + source.byteslice(range.end..-1).to_s
-      parse_result(document, result)
+      splice(document, range.begin, range.end, replacement)
     end
+
+    def self.splice(document, first, last, replacement)
+      return document.splice(first, last, replacement) if document.respond_to?(:splice)
+
+      source = document.source.b
+      parse_result(document, source.byteslice(0...first) + replacement.b + source.byteslice(last..))
+    end
+    private_class_method :splice
 
     def self.parse_result(document, source)
       result = Document.parse(source.force_encoding(document.source.encoding), **document.options)

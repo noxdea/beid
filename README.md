@@ -32,7 +32,7 @@ Ruby's standard library at runtime. Its name comes from Arabic *bayḍ*, “egg�
 
 - Preserve spacing, markers, line endings, and unsupported syntax with exact source round trips.
 - Walk nodes by type, find them by byte offset, and convert between byte offsets and Unicode or LSP UTF-16 positions.
-- Replace, insert, remove, or move content; each edit returns a new document.
+- Replace, insert, remove, or move content; each edit, or batch of edits, returns a new document.
 - Inspect CommonMark and GFM-oriented nodes, including tables, task lists, links, and footnotes.
 - Keep front matter and HTML-comment directives as raw metadata without evaluating them.
 
@@ -66,7 +66,8 @@ puts updated.to_s
 ```
 
 `updated` is a new document; `document` and its original source are unchanged.
-Find nodes again in `updated` before making another edit. See
+Find nodes again in `updated` before making another edit, or make several edits
+of one document with `Beid::Editing.batch`. See
 [Getting started](https://noxdea.github.io/beid/docs/) for reading and saving a file.
 
 ## Editing API
@@ -79,7 +80,8 @@ position. `#offset_at` and `#utf16_offset_at` convert back to byte offsets, and
 
 `Beid::Editing` supports `replace`, `replace_text`, `insert_before`,
 `insert_after`, `remove`, `set_attribute`, `set_directive`, and `move`. Each
-operation returns a newly parsed document. Nodes from a different document are
+operation returns a newly parsed document. `batch` applies several of them, except
+`move`, with a single parse. Nodes from a different document are
 rejected, including nodes from a previous edit. Use `replace` for Markdown
 syntax and `replace_text` to change text while retaining its surrounding markers.
 
