@@ -425,6 +425,29 @@ RSpec.describe Beid do
       expect(described_class.parse("\\\u3002 \\*\n").root.children.first.children.first.text).to eq("\\\u3002 *")
     end
 
+    it "decodes character references in text, destinations, titles, and info strings" do
+      source = "a&amp;b &copy;&#65;&#x1F600;&lt; \\&amp; &nope; &amp `&amp;` <b title='&amp;'>\n\n" \
+        "[x](/a?b&amp;c \"&quot;t&quot;\") <https://a.test/?b&amp;c>\n\n``` a&amp;b\n&amp;\n```\n\n<p>&amp;</p>\n"
+      document = described_class.parse(source)
+      text, code, html_text, html = document.root.children.first.children
+
+      expect(text.text).to eq("a&b \u00a9A\u{1F600}< &amp; &nope; &amp ")
+      expect(source.byteslice(text.range)).to eq("a&amp;b &copy;&#65;&#x1F600;&lt; \\&amp; &nope; &amp ")
+      expect([code.text, html_text.text, html.text]).to eq(["&amp;", " ", "<b title='&amp;'>"])
+      link, autolink = document.each_node(:link).map(&:attributes)
+      expect(link).to include(destination: "/a?b&c", title: '"t"')
+      expect(autolink).to include(destination: "https://a.test/?b&amp;c")
+      expect(document.each_node(:code_block).first.attributes).to include(info: "a&b", text: "&amp;\n")
+      expect(document.each_node(:html_block).first.text).to eq("<p>&amp;</p>\n")
+      expect(described_class.parse("&#0;&#xD800;&#x110000;&#12345678;").each_node(:text).first.text)
+        .to eq("\u{fffd}\u{fffd}\u{fffd}&#12345678;")
+    end
+
+    it "keeps a character reference that the source encoding cannot hold" do
+      text = described_class.parse("\xE9t\xE9 &copy; &lt;".dup.force_encoding(Encoding::BINARY)).each_node(:text).first.text
+      expect(text).to eq("\xE9t\xE9 &copy; <".b)
+    end
+
     it "resolves definitions nested in containers, first in the document winning" do
       source = "[a]\n\n> [a]: /quoted\n\n- [a]: /listed\n\n[a]: /last\n"
       document = described_class.parse(source)
@@ -662,6 +685,7 @@ RSpec.describe Beid do
       end
       expect(replaced("# a\n", :heading, "C #").to_s).to eq("# C \\#\n")
       expect(replaced("# a\n", :heading, "1. Intro").to_s).to eq("# 1. Intro\n")
+      expect(replaced("&copy; a\n", :text, "&copy; &#65;").each_node(:text).first.text).to eq("&copy; &#65;")
       expect(replaced("a\nb\n", :text, "- x").to_s).to eq("\\- x\nb\n")
     end
 
@@ -673,7 +697,7 @@ RSpec.describe Beid do
     end
 
     it "writes destinations that parse back to the requested value" do
-      ["my file.png", "a(b)c", "a\\b", "a\\", "", "\u00e9 (1).png"].each do |value|
+      ["my file.png", "a(b)c", "a\\b", "a\\", "", "\u00e9 (1).png", "?a&lt;=b&c"].each do |value|
         ["![a](b)\n", "[a](<b> 'c')\n", "[a]: b\n"].each do |source|
           parsed = Beid::Document.parse(source)
           node = parsed.each_node(:image, :link, :link_definition).first

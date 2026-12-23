@@ -75,6 +75,23 @@ RSpec.describe "CommonMark 0.31.2 fixture" do
     expect(mismatches).to be_empty
   end
 
+  it "decodes every HTML 4 character reference as HTML does, and leaves the other names as written" do
+    names = Beid.send(:const_get, :ENTITIES).keys
+    names.each do |name|
+      reference = "&#{name};"
+      expect(Beid::InlineParser.unescape(reference)).to eq(Nokogiri::HTML5.fragment(reference).text), reference
+    end
+
+    undecoded = EXAMPLES.flat_map do |example|
+      document = Beid::Document.parse(example.fetch("markdown"), gfm: false, front_matter: false)
+      document.each_node(:text).reject do |node|
+        node.attributes[:literal] || node.text == markdown_text(source_for(node, document))
+      end.map(&:text)
+    end
+    expect(names.length).to eq(253)
+    expect(undecoded.join.scan(/&\w+;/)).to eq(%w[&Dcaron; &HilbertSpace; &DifferentialD; &ClockwiseContourIntegral; &ngE;])
+  end
+
   it "reports top-level block-node coverage against balanced official HTML tags" do
     scored = 0
     expected_types_present = 0
@@ -260,7 +277,7 @@ RSpec.describe "CommonMark 0.31.2 fixture" do
   def render_code_block(node, document)
     fence = node.attributes[:fence]
     if fence
-      info = markdown_text(node.attributes[:info].to_s).split(/[ \t]+/, 2).first
+      info = node.attributes[:info].to_s.split(/[ \t]+/, 2).first
       code = node.attributes.fetch(:text)
       attrs = info.to_s.empty? ? "" : html_attributes("class" => "language-#{info}")
     else

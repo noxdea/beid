@@ -211,7 +211,7 @@ module Beid
         return value
       end
 
-      escaped = value.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)/, "\\\\\\\\")
+      escaped = value.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)|&(?=#?[A-Za-z0-9]+;)/) { |character| "\\#{character}" }
       angled = document.source.getbyte(range.begin - 1) == 0x3c
       return escaped if angled
       return "<#{escaped}>" if value.empty? || value.match?(/[\x00-\x20\x7f]/)

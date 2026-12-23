@@ -175,7 +175,7 @@ module Beid
     def parse_fence(index)
       opener = @lines[index]
       match = fence_opening(opener.text)
-      fence, info = match[1], match[2].strip
+      fence, info = match[1], InlineParser.unescape(match[2].strip)
       indent = match.begin(1)
       closing = fence_closing(fence)
       close = (index + 1...@lines.length).find { |i| @lines[i].text.match?(closing) }

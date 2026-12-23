@@ -9,6 +9,8 @@ module Beid
   class InlineParser
     NEWLINE = /\r\n|\r|\n/
     ESCAPE = /\\([!-\/:-@\[-`{-~])/
+    ENTITY = /&(?:#(\d{1,7})|#[Xx](\h{1,6})|([A-Za-z][A-Za-z0-9]{1,30}));/
+    ESCAPE_OR_ENTITY = /#{ESCAPE}|#{ENTITY}/
     PLAIN = /[^\\`*_~\[\]!<\r\n]+/
     AUTOLINK = /<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\x00-\x20\x7f<>]*)>|<([A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)>/
     HTML_TAG = /<\/[A-Za-z][A-Za-z0-9-]*[ \t\r\n]*>|<[A-Za-z][A-Za-z0-9-]*(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:[^ \t\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\r\n]*\/?>/
@@ -62,7 +64,18 @@ module Beid
     end
 
     def self.unescape(text)
-      text&.gsub(ESCAPE, "\\1")
+      return text&.gsub(ESCAPE, "\\1") unless text&.include?("&")
+
+      text.gsub(ESCAPE_OR_ENTITY) do |match|
+        $1 || begin
+          codepoint = $2 ? $2.to_i : $3&.hex
+          character = codepoint ? [codepoint].pack("U") : ENTITIES.fetch($4, match)
+          character = "\u{fffd}" if codepoint == 0 || !character.valid_encoding?
+          character.encode(text.encoding)
+        rescue EncodingError
+          match
+        end
+      end
     end
 
     def self.normalize_label(label)

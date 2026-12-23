@@ -72,7 +72,11 @@ document.source.byteslice(heading.range) # => "# **bold**\n"
 
 Nodes, their children, and attributes are frozen. Use `document.source.byteslice`
 to read exact Markdown for any node. `node.text` is a parsed value and may have
-escapes or code-span whitespace normalized; it is not a substitute for source.
+escapes, character references, or code-span whitespace normalized; it is not a
+substitute for source. Numeric references such as `&#169;`, the 252 names of
+HTML 4 such as `&copy;`, and `&apos;` are decoded in text, link destinations,
+titles, and code-block info strings. Names that only HTML 5 defines, such as
+`&check;`, stay as written.
 Use `document.range_of(node)` when you also need to verify that the node belongs
 to this document, or `document.include_node?(node)` for a boolean check.
 
