@@ -400,6 +400,142 @@ RSpec.describe Beid do
       expect(div.children.map(&:type)).to eq(%i[heading paragraph])
     end
 
+    it "keeps bold and emphasized lines inside the surrounding paragraph" do
+      paragraph = described_class.parse("one\n***two*** three\n").root.children
+
+      expect(paragraph.map(&:type)).to eq([:paragraph])
+      expect(paragraph.first.children.map(&:type)).to eq(%i[text softbreak emphasis text])
+    end
+
+    it "drops the spaces around a line break from the text" do
+      paragraph = described_class.parse("one \n   two\r\n\tthree\n").root.children.first
+
+      expect(paragraph.children.map(&:text).compact).to eq(%w[one two three])
+      expect(paragraph.children.map(&:type)).to eq(%i[text softbreak text softbreak text])
+    end
+
+    it "treats a lone carriage return as a line ending" do
+      document = described_class.parse("# One\rtwo\r")
+
+      expect(document.root.children.map(&:type)).to eq(%i[heading paragraph])
+      expect(document.position_at(6)).to eq([1, 0])
+    end
+
+    it "only unescapes ASCII punctuation" do
+      expect(described_class.parse("\\\u3002 \\*\n").root.children.first.children.first.text).to eq("\\\u3002 *")
+    end
+
+    it "resolves definitions nested in containers, first in the document winning" do
+      source = "[a]\n\n> [a]: /quoted\n\n- [a]: /listed\n\n[a]: /last\n"
+      document = described_class.parse(source)
+      link = document.each_node(:link).first
+      definitions = document.each_node(:link_definition).to_a
+
+      expect(link.attributes[:destination]).to eq("/quoted")
+      expect(source.byteslice(link.attributes[:destination_range])).to eq("/quoted")
+      expect(definitions.map { |node| node.attributes[:effective] }).to eq([true, false, false])
+    end
+
+    it "interrupts a paragraph with a comment directive but not with an empty list item" do
+      expect(described_class.parse("text\n<!-- layout: wide -->\n").root.children.map(&:type)).to eq(%i[paragraph directive])
+      expect(described_class.parse("text\n+ \nmore\n").root.children.map(&:type)).to eq([:paragraph])
+    end
+
+    it "does not read past the end of a comment directive" do
+      line = "<!-- a: 1 --> text <!-- b: 2 -->"
+
+      expect(described_class.parse("#{line}\n").root.children.map(&:type)).to eq([:html_block])
+      expect(Beid::Directive.parse(line)).to be_nil
+    end
+
+    it "keeps text after a fenced block in a list item out of the block" do
+      document = described_class.parse("- ```\n  code\nafter\n")
+
+      expect(document.root.children.map(&:type)).to eq(%i[list paragraph])
+      expect(document.each_node(:code_block).first.text).to eq("code\n")
+    end
+
+    it "keeps tabs in code nested in list items" do
+      code = described_class.parse("- item\n\n  ```make\n  all:\n  \techo\n  ```\n").each_node(:code_block).first
+
+      expect(code.text).to eq("all:\n\techo\n")
+    end
+
+    it "ends raw HTML at the closing marker of its fenced div" do
+      source = "::: left\n<div>x</div>\n:::\nafter\n"
+      div, paragraph = described_class.parse(source).root.children
+
+      expect(div.attributes[:closed]).to be(true)
+      expect(div.children.map(&:text)).to eq(["<div>x</div>\n"])
+      expect(paragraph.type).to eq(:paragraph)
+    end
+
+    it "ignores closing markers inside a code block in a fenced div" do
+      div = described_class.parse("::: left\n```\n:::\n```\n:::\n").root.children
+
+      expect(div.map { |node| node.children.map(&:type) }).to eq([[:code_block]])
+    end
+
+    it "splits table cells only at unescaped pipes" do
+      document = described_class.parse("text\n | a \\| b | `c \\| d` |  \n|:-|-|\n| e\nf\n\n")
+      table = document.root.children.last
+      cells = table.children.map { |row| row.children.map { |cell| cell.children.map(&:text).join } }
+
+      expect(document.root.children.map(&:type)).to eq(%i[paragraph table])
+      expect(cells).to eq([["a | b", "c | d"], [], ["e"], ["f"]])
+      expect(document.source.byteslice(table.children.first.children.first.range)).to eq("a \\| b")
+    end
+
+    it "requires as many separator cells as header cells in a table" do
+      expect(described_class.parse("| a | b |\n| --- |\n").root.children.map(&:type)).to eq([:paragraph])
+    end
+
+    it "keeps wrapped lines of a footnote definition" do
+      footnotes = described_class.parse("[^a]: one\n    two\n[^b]: three\n").root.children
+
+      expect(footnotes.map { |node| [node.type, node.children.map(&:text)] })
+        .to eq([[:footnote_definition, ["one", nil, "two"]], [:footnote_definition, ["three"]]])
+    end
+
+    it "recognizes strikethrough with one or two matching tildes" do
+      paragraph = described_class.parse("~a~ ~~b~~ ~c~~ ~~~d~~~ x\n").root.children.first
+
+      expect(paragraph.children.select { |node| node.type == :strikethrough }.map { |node| [node.marker, node.children.first.text] })
+        .to eq([%w[~ a], %w[~~ b]])
+    end
+
+    it "parses hostile nesting and delimiter runs in linear time" do
+      size = 2_000
+      ["*a " * size, "a **b" * size, "[" * size + "a" + "]" * size, "![[]()" * size, "[a](" * size,
+       "a *b* `c` [d](e) **f** <g@h.i> x\n" * size, "> " * size + "a", "- " * size + "a", "::: a\n" * size,
+       "[a]: /u \"x\n" * size, (0...size).map { |i| "[a#{i}]: /u\n[a#{i}]\n\n" }.join].each do |source|
+        started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+        document = described_class.parse(source)
+
+        expect(document.to_s).to eq(source)
+        expect(Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).to be < 10
+      end
+    end
+
+    it "keeps node ranges nested and ordered for generated Markdown" do
+      random = Random.new(42)
+      fragments = ["- ", "1. ", "> ", " ", "    ", "\t", "\n", "\r\n", "\n\n", "a", "\u00e9", "# ", "```", "~~~", "---", "===",
+                   ":::", "::: x", "|", "|-|\n", "[^a]: ", "[r]: /u", "[r]", "<div>", "<!-- c", "-->", "*", "**", "_", "`", "](/u)", "\\", "~"]
+      2_000.times do
+        source = Array.new(random.rand(1..12)) { fragments.sample(random: random) }.join
+        document = described_class.parse(source)
+        expect(document.to_s).to eq(source)
+        document.each_node do |node|
+          node.children.each_cons(2) { |left, right| expect(left.range.end).to be <= right.range.begin, source.inspect }
+          node.children.each do |child|
+            expect(child.range.begin).to be_between(node.range.begin, child.range.end), source.inspect
+            expect(child.range.end).to be <= node.range.end, source.inspect
+          end
+          expect(source.byteslice(node.range)).to be_valid_encoding
+        end
+      end
+    end
+
     it "provides codepoint and UTF-16 positions and rejects split characters" do
       document = described_class.parse("a😀b\r\n次")
       expect(document.position_at("a😀".bytesize)).to eq([0, 2])

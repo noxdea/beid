@@ -334,7 +334,8 @@ The original document remains unchanged when an operation fails.
 | `KeyError` | An operation requires a subrange that the parsed node does not expose, such as an autolink label. |
 | `Beid::Error` | The edited source fails the document's validity check. |
 
-Beid does not render HTML, evaluate front matter, or guarantee a complete
+Block quotes, lists, and fenced divs nested more than 100 levels deep are read as
+paragraphs. Beid does not render HTML, evaluate front matter, or guarantee a complete
 CommonMark/GFM tree. Source preservation does not depend on parser coverage;
 fine-grained edits do. Inspect the node and its ranges before applying changes
 to syntax your application has not handled before.
@@ -344,6 +345,6 @@ batch-edit transaction, or disk-writing API. File I/O and application-level
 validation belong to the caller.
 
 The suite checks exact round trips and valid ranges for all 652 official
-CommonMark 0.31.2 examples. Its test-only semantic HTML comparison currently
-matches 620/652 examples (95.1%). See the [development guide](development.md)
+CommonMark 0.31.2 examples, and its test-only semantic HTML comparison matches
+the reference output for each of them. See the [development guide](development.md)
 for running the suite and understanding that comparison.

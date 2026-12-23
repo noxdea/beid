@@ -2,7 +2,7 @@
 
 module Beid
   module Directive
-    PATTERN = /\A<!--[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*:[ \t]*(.*?)[ \t]*-->\z/m
+    PATTERN = /\A<!--[ \t]*([A-Za-z][A-Za-z0-9_-]*)[ \t]*:[ \t]*((?:(?!-->).)*?)[ \t]*-->\z/m
 
     def self.parse(html_comment)
       match = PATTERN.match(html_comment)

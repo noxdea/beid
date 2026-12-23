@@ -40,10 +40,10 @@ The repository includes the official CommonMark 0.31.2 fixture with 652
 examples. Its specs check exact source round trips, valid node ranges, a
 test-only semantic HTML comparison, and block-node coverage.
 
-The semantic comparison currently agrees on 620/652 examples (95.1%). This
+The semantic comparison must agree on all 652 examples. This
 describes the comparison implemented by the test helper; Beid itself does not
 render HTML. Nokogiri is a development dependency for the HTML comparison,
-not a runtime dependency. CI prints the remaining mismatches by section.
+not a runtime dependency. A failing run prints the mismatches by section.
 
 Fixture provenance, its checksum, and its CC BY-SA 4.0 license are documented
 in the [fixture README](https://github.com/noxdea/beid/blob/main/spec/fixtures/commonmark/README.md).

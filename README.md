@@ -102,9 +102,8 @@ recognized node ranges. Exact round-tripping does not depend on parser coverage
 because Beid returns the original source rather than reserializing the tree.
 
 The test suite covers all 652 official CommonMark 0.31.2 examples for exact
-source round trips and valid node ranges. Its test-only semantic HTML comparison
-currently agrees on 620/652 examples (95.1%); CI reports the remaining cases
-by section. Nokogiri is used only for that test oracle, not at runtime.
+source round trips, valid node ranges, and, through a test-only semantic HTML
+comparison, the same structure as the reference output. Nokogiri is used only for that test oracle, not at runtime.
 See [Validation and limits](https://noxdea.github.io/beid/docs/usage.html#validation-and-limits)
 before relying on the tree for automated edits.
 

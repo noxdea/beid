@@ -20,6 +20,7 @@ RSpec.describe "CommonMark 0.31.2 fixture" do
   HTML_VOID_ELEMENTS = %w[area base br col embed hr img input link meta param source track wbr].freeze
   AUTOLINK_SOURCE = /<(?:[A-Za-z][A-Za-z0-9.+-]{1,31}:[^ <>]*|[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+)>/
   REFERENCE_USE_SOURCE = /!?\[[^\]\n]+\](?:[ \t]*(?:\r\n|\r|\n)?[ \t]*\[[^\]\n]*\])?/
+  INLINE_TOKEN = /(`+)(.+?)\1|(!?)\[([^\]]*)\]\(([^\s()]*(?:\([^()]*\)[^\s()]*)*)(?:[ \t]+(?:"([^"]*)"|'([^']*)'))?\)|(\*\*|__|\*|_|~~)(?=\S)(.+?)\8/m
 
   it "round trips every official example and keeps all node ranges within their source" do
     round_trip_failures = []
@@ -69,15 +70,9 @@ RSpec.describe "CommonMark 0.31.2 fixture" do
     rate = 100.0 * matched / EXAMPLES.length
     puts format("CommonMark 0.31.2: semantic HTML DOM agreement %d/%d (%.1f%%); first mismatches: %s",
       matched, EXAMPLES.length, rate, mismatches.first(20).join(", "))
-    if rate >= 95.0
-      puts "CommonMark 95% semantic gate: PASS"
-      expect(rate).to be >= 95.0
-    else
-      puts format("CommonMark 95%% semantic gate: OPEN (%.1f%%; %d/%d examples)",
-        rate, matched, EXAMPLES.length)
-    end
     puts "Largest semantic mismatch sections: #{mismatch_sections.sort_by { |_section, count| -count }.first(10).map { |section, count| "#{section}=#{count}" }.join(", ")}"
     expect(EXAMPLES.length).to eq(652), "the semantic oracle must cover every official fixture"
+    expect(mismatches).to be_empty
   end
 
   it "reports top-level block-node coverage against balanced official HTML tags" do
@@ -392,7 +387,7 @@ RSpec.describe "CommonMark 0.31.2 fixture" do
     source = source.gsub(AUTOLINK_SOURCE, "")
     remaining = +""
     cursor = 0
-    while (match = Beid::InlineParser::TOKEN.match(source, cursor))
+    while (match = INLINE_TOKEN.match(source, cursor))
       remaining << source[cursor...match.begin(0)]
       remaining << (match[3] ? " " : match[0])
       cursor = match.end(0)
