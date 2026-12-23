@@ -509,11 +509,11 @@ RSpec.describe Beid do
       ["*a " * size, "a **b" * size, "[" * size + "a" + "]" * size, "![[]()" * size, "[a](" * size,
        "a *b* `c` [d](e) **f** <g@h.i> x\n" * size, "> " * size + "a", "- " * size + "a", "::: a\n" * size,
        "[a]: /u \"x\n" * size, (0...size).map { |i| "[a#{i}]: /u\n[a#{i}]\n\n" }.join].each do |source|
-        started = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+        started = Process.times.utime
         document = described_class.parse(source)
 
         expect(document.to_s).to eq(source)
-        expect(Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - started).to be < 10
+        expect(Process.times.utime - started).to be < 10
       end
     end
 
