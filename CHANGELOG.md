@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-24
 
 - Parse inline Markdown in linear time. Long paragraphs, unmatched brackets, and nested emphasis no longer take seconds to parse, and containers nested more than 100 levels deep no longer exhaust the stack.
 - Match the reference output of all 652 CommonMark 0.31.2 examples, up from 620: nested emphasis, tabs in containers, lazy continuation lines, and link definitions inside block quotes and lists.

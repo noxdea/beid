@@ -3,7 +3,7 @@
 RSpec.describe Beid do
   describe Beid::Document do
     it "has a version number" do
-      expect(Beid::VERSION).to eq("0.1.0")
+      expect(Beid::VERSION).to eq("0.2.0")
     end
 
     it "round trips representative Markdown without normalizing bytes" do
