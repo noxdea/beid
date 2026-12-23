@@ -2,6 +2,10 @@
 
 module Beid
   module Editing
+    INLINE_CONTAINERS = %i[paragraph heading footnote_definition table_cell].freeze
+    BLOCK_MARKER = /\#{1,6}(?:\s|\z)|[-+](?:\s|\z)|:::|=+[ \t]*(?:[\r\n]|\z)|(?=[|: \t]*-)[|:-][|: \t-]*(?:[\r\n]|\z)/
+    private_constant :INLINE_CONTAINERS, :BLOCK_MARKER
+
     def self.replace(document, node, markdown)
       document.range_of(node)
       raise TypeError, "markdown must be a String" unless markdown.is_a?(String)
@@ -16,7 +20,9 @@ module Beid
       if node.type == :code_span
         marker_size = [node.marker.length, text.scan(/`+/).map(&:length).max.to_i + 1].max
         marker = "`" * marker_size
-        return edit(document, node, "#{marker}#{text}#{marker}")
+        padding = text.match?(/\A`|`\z|\A .*[^ ].* \z/m) ? " " : ""
+        text = text.gsub("|", "\\|") if inside_table?(document, node)
+        return edit(document, node, "#{marker}#{padding}#{text}#{padding}#{marker}")
       end
       range = case node.type
       when :text
@@ -30,7 +36,26 @@ module Beid
       else
         raise ArgumentError, "#{node.type} does not have replaceable text"
       end
-      edit_range(document, node, range, escape_text(text))
+      return edit_range(document, node, range, text) if node.attributes[:literal]
+
+      escaped = escape_text(text)
+      escaped = escaped.gsub("|", "\\|") if inside_table?(document, node)
+      ancestors = document.nodes_at(range.begin)
+      if ancestors.any? { |entry| entry.attributes[:style] == :atx && entry.attributes[:content_range].end == range.end }
+        escaped = escaped.sub(/(?<![^ \t])(#+[ \t]*)\z/) { "\\#{$1}" }
+      end
+      block_start = ancestors.any? do |entry|
+        (entry.type == :paragraph || entry.attributes[:style] == :setext) &&
+          (entry.attributes[:content_range].begin == range.begin || entry.children.any? do |child|
+            %i[softbreak linebreak].include?(child.type) && child.range.end == range.begin
+          end)
+      end
+      escaped = escape_block_markers(escaped, block_start)
+      if node.attributes[:reference_label] && document.source.byteslice(range.end...node.range.end).match?(/\A\](?:\[\])?\z/)
+        # The label doubles as the reference here, so keep the reference explicit.
+        return edit_range(document, node, range.begin...node.range.end, "#{escaped}][#{node.attributes[:reference_label]}]")
+      end
+      edit_range(document, node, range, escaped)
     end
 
     def self.insert_after(document, node, markdown)
@@ -58,8 +83,16 @@ module Beid
         else
           edit_range(document, node, node.attributes.fetch(:marker_range), (level == 1 ? "=" : "-") * [node.marker.length, 3].max)
         end
-      when [:link, :destination], [:image, :destination]
-        edit_range(document, node, node.attributes.fetch(:destination_range), escape_destination(value.to_s))
+      when [:link, :destination], [:image, :destination], [:link_definition, :destination]
+        range = node.attributes.fetch(:destination_range)
+        edit_range(document, node, range, escape_destination(document, node, range, value.to_s))
+      when [:list_item, :checked]
+        checkbox = node.children.first
+        raise ArgumentError, "list item is not a task" unless checkbox&.type == :task_checkbox
+        raise TypeError, "checked must be true or false" unless value == true || value == false
+
+        mark = checkbox.range.begin + 1
+        edit_range(document, node, mark...(mark + 1), value ? "x" : " ")
       else
         raise ArgumentError, "unsupported attribute #{key.inspect} for #{node.type}"
       end
@@ -99,23 +132,17 @@ module Beid
       source = document.source.b
       range = node.range
       newline = newline_for(document.source)
+      prefix = container_prefix(document, node)
+      blank = prefix.rstrip + newline
+      markdown = markdown.gsub(/(\r\n|\r(?!\n)|\n)(?:(?=([\r\n]))|(?=.))/) { $1 + ($2 ? prefix.rstrip : prefix) }
       if after
         offset = range.end
-        if node.type == :list_item
-          item = source.byteslice(range)
-          prefix = item.end_with?("\r", "\n") ? "" : newline
-          insertion = prefix + markdown + (offset < source.bytesize ? newline : "")
-        else
-          insertion = newline + markdown
-          insertion += newline if offset < source.bytesize
-        end
+        unterminated = offset == source.bytesize && !source.end_with?("\r", "\n")
+        insertion = (unterminated ? newline : "") + (node.type == :list_item ? "" : blank) + prefix + markdown
+        insertion += newline if offset < source.bytesize
       else
         offset = range.begin
-        insertion = if node.type == :list_item
-          markdown + newline
-        else
-          markdown + newline * 2
-        end
+        insertion = markdown + newline + (node.type == :list_item ? "" : blank) + prefix
       end
       result = source.byteslice(0...offset) + insertion.b + source.byteslice(offset..-1).to_s
       parse_result(document, result)
@@ -147,14 +174,49 @@ module Beid
     private_class_method :parse_result
 
     def self.escape_text(text)
-      text.gsub(/([\\`*_{}\[\]<>!])/) { |character| "\\#{character}" }
+      text.gsub(/[\\`*_{}\[\]<>!~]|&(?=#?[A-Za-z0-9]+;)/) { |character| "\\#{character}" }
     end
     private_class_method :escape_text
 
-    def self.escape_destination(value)
-      raise ArgumentError, "destination cannot contain newlines or angle brackets" if value.match?(/[\r\n<>]/)
+    # Text at the start of a line would otherwise begin a heading, list, div, table separator, or setext underline.
+    def self.escape_block_markers(text, block_start)
+      text = text.sub(/\A\s+/, "") if block_start
+      text.gsub(/(#{"\\A|" if block_start}(?<=[\r\n]))([ \t]*)(?:(\d{1,9})(?=[.)](?:\s|\z))|(?=#{BLOCK_MARKER}))/) do
+        "#{$2}#{$3}\\"
+      end
+    end
+    private_class_method :escape_block_markers
 
-      value.gsub(/([\\() ])/) { |character| "\\#{character}" }
+    def self.inside_table?(document, node)
+      document.nodes_at(node.range.begin).any? { |entry| entry.type == :table_cell }
+    end
+    private_class_method :inside_table?
+
+    # The quote markers and indentation that keep a new line inside the node's containers.
+    def self.container_prefix(document, node)
+      ancestors = document.nodes_at(node.range.begin).take_while { |entry| !entry.equal?(node) }
+      return "" if ancestors.any? { |entry| INLINE_CONTAINERS.include?(entry.type) }
+      return "" unless ancestors.any? { |entry| %i[block_quote list_item].include?(entry.type) }
+
+      line = document.source.byteslice(0...node.range.begin)[/[^\r\n]*\z/]
+      line.gsub(/[^>\s]/, " ")
+    end
+    private_class_method :container_prefix
+
+    def self.escape_destination(document, node, range, value)
+      raise ArgumentError, "destination cannot contain newlines or angle brackets" if value.match?(/[\r\n<>]/)
+      if node.attributes[:autolink]
+        raise ArgumentError, "autolink destination cannot contain spaces" if value.match?(/\s/)
+
+        return value
+      end
+
+      escaped = value.gsub(/\\(?=[!-\/:-@\[-`{-~]|\z)/, "\\\\\\\\")
+      angled = document.source.getbyte(range.begin - 1) == 0x3c
+      return escaped if angled
+      return "<#{escaped}>" if value.empty? || value.match?(/[\x00-\x20\x7f]/)
+
+      escaped.gsub(/[()]/) { |character| "\\#{character}" }
     end
     private_class_method :escape_destination
 

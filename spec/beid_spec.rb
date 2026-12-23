@@ -649,6 +649,68 @@ RSpec.describe Beid do
       expect(described_class.set_directive(document, directive, :layout, "wide").to_s).to include("<!-- layout: wide -->")
     end
 
+    def replaced(source, type, text)
+      parsed = Beid::Document.parse(source)
+      described_class.replace_text(parsed, parsed.each_node(type).first, text)
+    end
+
+    it "keeps replacement text literal at the start of a block" do
+      ["# a", "- a", "1. a", "---", "::: a", "    a", "a\n===", "a\n- b", "a|b\n-|-", "~~a~~", "&amp;"].each do |text|
+        edited = replaced("text\n\nmore\n", :paragraph, text)
+
+        expect(edited.root.children.map(&:type)).to eq(%i[paragraph paragraph]), edited.to_s.inspect
+      end
+      expect(replaced("# a\n", :heading, "C #").to_s).to eq("# C \\#\n")
+      expect(replaced("# a\n", :heading, "1. Intro").to_s).to eq("# 1. Intro\n")
+      expect(replaced("a\nb\n", :text, "- x").to_s).to eq("\\- x\nb\n")
+    end
+
+    it "keeps replacement text within its table cell, code span, and reference" do
+      table = "| `a` | b |\n| - | - |\n"
+      expect(replaced(table, :code_span, "x|y").each_node(:code_span).first.text).to eq("x|y")
+      expect(replaced("`a`\n", :code_span, "`x").each_node(:code_span).first.text).to eq("`x")
+      expect(replaced("[a]\n\n[a]: /u\n", :link, "new").to_s).to eq("[new][a]\n\n[a]: /u\n")
+    end
+
+    it "writes destinations that parse back to the requested value" do
+      ["my file.png", "a(b)c", "a\\b", "a\\", "", "\u00e9 (1).png"].each do |value|
+        ["![a](b)\n", "[a](<b> 'c')\n", "[a]: b\n"].each do |source|
+          parsed = Beid::Document.parse(source)
+          node = parsed.each_node(:image, :link, :link_definition).first
+          edited = described_class.set_attribute(parsed, node, :destination, value)
+
+          expect(edited.each_node(node.type).first.attributes[:destination]).to eq(value), edited.to_s
+        end
+      end
+    end
+
+    it "checks and unchecks task list items" do
+      parsed = Beid::Document.parse("- [ ] a\n- [X] b\n- c\n")
+      first, second, third = parsed.each_node(:list_item).to_a
+
+      expect(described_class.set_attribute(parsed, first, :checked, true).to_s).to eq("- [x] a\n- [X] b\n- c\n")
+      expect(described_class.set_attribute(parsed, second, :checked, false).to_s).to eq("- [ ] a\n- [ ] b\n- c\n")
+      expect { described_class.set_attribute(parsed, third, :checked, true) }.to raise_error(ArgumentError)
+      expect { described_class.set_attribute(parsed, first, :checked, "yes") }.to raise_error(TypeError)
+    end
+
+    it "inserts into nested containers with their prefix" do
+      parsed = Beid::Document.parse("- a\n  - b\n\n> c\n")
+      nested = parsed.each_node(:list_item).to_a.last
+      quoted = parsed.each_node(:block_quote).first.children.first
+
+      expect(described_class.insert_after(parsed, nested, "* x\n  y").to_s).to eq("- a\n  - b\n  - x\n    y\n\n> c\n")
+      expect(described_class.insert_before(parsed, nested, "* x").to_s).to eq("- a\n  - x\n  - b\n\n> c\n")
+      expect(described_class.insert_after(parsed, quoted, "d\n\ne").to_s).to eq("- a\n  - b\n\n> c\n>\n> d\n>\n> e")
+      expect(described_class.insert_before(parsed, quoted, "d").to_s).to eq("- a\n  - b\n\n> d\n>\n> c\n")
+    end
+
+    it "separates an insertion from a final line without a line ending" do
+      parsed = Beid::Document.parse("last")
+
+      expect(described_class.insert_after(parsed, parsed.root.children.first, "new").to_s).to eq("last\n\nnew")
+    end
+
     it "rejects foreign nodes, unsupported attributes, and invalid heading levels" do
       paragraph = document.root.children.find { |node| node.type == :paragraph }
       foreign = Beid::Document.parse("paragraph").root.children.first

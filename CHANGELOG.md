@@ -9,6 +9,10 @@
 - Recognize comment directives directly after a paragraph line, and end raw HTML at the closing marker of its fenced div.
 - Add `Document#each_node` to walk nodes by type.
 - Add `Document#offset_at` and `Document#utf16_offset_at` to convert editor positions to byte offsets.
+- Add `Editing.set_attribute` support for a task item's `:checked` and a link definition's `:destination`.
+- Keep `Editing.replace_text` replacements literal at the start of a block, in table cells, and in code spans that begin or end with a backtick, and keep the target of shortcut reference links.
+- Write destinations with spaces in angle brackets instead of an escape that Markdown does not support.
+- Keep insertions inside their list item or block quote, and separate them from a final line without a line ending.
 
 ## 0.1.0 - 2026-09-23
 

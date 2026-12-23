@@ -156,7 +156,7 @@ old nodes and byte ranges cannot be reused against a new source snapshot.
 | `insert_before(document, node, markdown)` | Insert Markdown before a node. |
 | `insert_after(document, node, markdown)` | Insert Markdown after a node. |
 | `remove(document, node)` | Remove the node's source range. |
-| `set_attribute(document, node, key, value)` | Change a heading level or link/image destination. |
+| `set_attribute(document, node, key, value)` | Change a heading level, a link, image, or link-definition destination, or a task checkbox. |
 | `set_directive(document, node, key, value)` | Update the value in an HTML-comment directive. |
 | `move(document, node, before: target)` | Move a node's exact source before another node. |
 | `move(document, node, after: target)` | Move a node's exact source after another node. |
@@ -177,8 +177,8 @@ updated.to_s # => "# Title\n\nA _changed_ paragraph.\n"
 When a nonempty replacement has no final newline, `replace` retains the node's
 original final line ending. An empty replacement removes the entire range.
 
-Use `replace_text` to retain a node's outer syntax and escape inline punctuation
-such as `*` and `[` in the replacement:
+Use `replace_text` to retain a node's outer syntax and escape Markdown in the
+replacement, such as `*`, `[`, or a list marker at the start of a paragraph:
 
 ```ruby
 require "beid"
@@ -193,7 +193,8 @@ Supported types are `:text`, `:heading`, `:paragraph`, `:footnote_definition`,
 `:link`, `:image`, `:emphasis`, `:strong`, `:strikethrough`, and `:code_span`.
 The operation replaces all inner content, so nested formatting within the
 replaced region is removed. Link and image replacements change the label;
-autolinks do not expose a replaceable label range. Code-span replacements grow
+a shortcut or collapsed reference link keeps its reference and becomes a full
+one, and autolinks do not expose a replaceable label range. Code-span replacements grow
 their backtick delimiters when needed. Other node types raise `ArgumentError`.
 
 ### Change heading levels and destinations
@@ -215,11 +216,25 @@ style: level 1 uses `=`, and levels 2 through 6 use `-`, which parses as level 2
 Use `replace` if you need to convert a Setext heading to an ATX heading.
 
 Destination edits support inline links and images whose destination range is
-inside the node. They escape parentheses, spaces, and backslashes, and reject
+inside the node, and `:link_definition` nodes. They escape parentheses and
+backslashes, wrap destinations containing spaces in angle brackets, and reject
 newlines or angle brackets. Reference links point to a destination range in a
-separate `:link_definition` node; replace that definition to change the shared
+separate `:link_definition` node; edit that definition to change the shared
 destination. Editing it through the reference-use node raises `ArgumentError`
 because the range is outside that node.
+
+### Check task list items
+
+```ruby
+require "beid"
+
+document = Beid::Document.parse("- [ ] ship\n")
+item = document.each_node(:list_item).first
+Beid::Editing.set_attribute(document, item, :checked, true).to_s # => "- [x] ship\n"
+```
+
+`:checked` accepts `true` or `false` and raises `ArgumentError` for a list item
+without a checkbox.
 
 ### Insert content
 
@@ -233,7 +248,9 @@ updated.to_s # => "- first\n- inserted\n- second\n"
 ```
 
 List-item insertion adapts the supplied list marker to the existing item's
-marker. Other nodes receive blank-line separators. Insertion uses the first
+marker. Other nodes receive blank-line separators. Inside a block quote or list
+item, inserted lines repeat the container's quote markers and indentation.
+Insertion uses the first
 line-ending style found in the document, falling back to LF for an empty source.
 Pass the content to insert without extra separators when using these helpers.
 
