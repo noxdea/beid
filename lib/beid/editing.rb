@@ -71,7 +71,18 @@ module Beid
     end
 
     def self.remove(document, node)
-      edit(document, node, "")
+      document.range_of(node)
+      first, last = node.range.begin, node.range.end
+      ending = document.source.byteslice(node.range)[/(?:\r\n|\r|\n)\z/] unless INLINE_TYPES.include?(node.type)
+      if ending && line_prefix(document, node).match?(/[^ \t>]/)
+        # The list marker keeps its line, and only one blank line may follow it inside the item.
+        blank = document.source.byteslice(last..)[/\A[ \t>]*(?=[\r\n])/]
+        last += blank ? blank.bytesize : -ending.bytesize
+      elsif ending
+        first = [first, line_start(document, node)].min
+      end
+      source = document.source.b
+      parse_result(document, source.byteslice(0...first) + source.byteslice(last..))
     end
 
     def self.set_attribute(document, node, key, value)

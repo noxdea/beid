@@ -280,8 +280,8 @@ moved = Beid::Editing.move(document, heading, after: paragraph)
 moved.to_s # => "\nBody.\n# Title\n"
 ```
 
-`remove` deletes exactly the node range, leaving surrounding blank lines in
-place. `move` copies the exact source bytes. When a block would run into its new
+`remove` deletes the node range with the quote markers and indentation before
+it, leaving surrounding blank lines and the markers of list items in place. `move` copies the exact source bytes. When a block would run into its new
 neighbors, or its old neighbors into each other, `move` parts them with a blank
 line, or a line ending between list items or table rows. It does not reindent
 the lines of a block that moves to another container, and no blank line keeps

@@ -692,6 +692,22 @@ RSpec.describe Beid do
       expect(inserted.to_s).to eq("- last\n- next")
     end
 
+    it "removes a block with the quote markers and indentation before it" do
+      {
+        "> a\n>\n> b\n>\n> c\n" => "> a\n>\n>\n> c\n",
+        "> a\n> # b\n> c\n" => "> a\n> c\n",
+        "- a\r\n\r\n  b\r\n\r\n  c\r\n" => "- a\r\n\r\n\r\n  c\r\n",
+        "> - a\n> - b\n> - c\n" => "> - a\n> - \n> - c\n",
+        "- b\n\n  c\n" => "- \n  c\n",
+        "> - b\n>\n>   c\n" => "> - \n>   c\n",
+        "- b" => "- ",
+      }.each do |markdown, expected|
+        parsed = Beid::Document.parse(markdown)
+        block = parsed.each_node(:paragraph, :heading).find { |node| parsed.source.byteslice(node.range).match?(/\A(?:# )?b/) }
+        expect(described_class.remove(parsed, block).to_s).to eq(expected)
+      end
+    end
+
     it "inserts before a node, removes a node, and moves a node" do
       heading, paragraph = document.root.children.first(2)
       inserted = described_class.insert_before(document, paragraph, "## New")

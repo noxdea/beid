@@ -16,6 +16,7 @@
 - Recognize bare `http://`, `https://`, and `www.` URLs and e-mail addresses as links when `gfm` is on.
 - Decode numeric character references, the HTML 4 names, and `&apos;` in text, destinations, titles, and info strings, and unescape info strings.
 - Part blocks with a blank line when `Editing.move` would merge them, and keep moves inside a block quote or list item in their container.
+- Remove the quote markers and indentation of a removed block with it, and keep the line of a list marker. The next line used to run into what was left.
 - Keep insertions inside their list item or block quote, and separate them from a final line without a line ending.
 
 ## 0.1.0 - 2026-09-23
