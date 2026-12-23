@@ -31,7 +31,7 @@ Ruby's standard library at runtime. Its name comes from Arabic *bayḍ*, “egg�
 ## Features
 
 - Preserve spacing, markers, line endings, and unsupported syntax with exact source round trips.
-- Find nodes by byte offset and read half-open ranges, Unicode positions, or LSP UTF-16 positions.
+- Walk nodes by type, find them by byte offset, and convert between byte offsets and Unicode or LSP UTF-16 positions.
 - Replace, insert, remove, or move content; each edit returns a new document.
 - Inspect CommonMark and GFM-oriented nodes, including tables, task lists, links, and footnotes.
 - Keep front matter and HTML-comment directives as raw metadata without evaluating them.
@@ -74,7 +74,8 @@ Find nodes again in `updated` before making another edit. See
 Use `Document#nodes_at` to find the path from the document root to the deepest
 node at a byte offset. `Document#position_at` returns a zero-based line and
 Unicode-codepoint column; `#utf16_position_at` returns the corresponding LSP
-position. Ranges are half-open byte ranges in the original UTF-8 source.
+position. `#offset_at` and `#utf16_offset_at` convert back to byte offsets, and
+`#each_node` walks the tree, optionally by node type. Ranges are half-open byte ranges in the original UTF-8 source.
 
 `Beid::Editing` supports `replace`, `replace_text`, `insert_before`,
 `insert_after`, `remove`, `set_attribute`, `set_directive`, and `move`. Each

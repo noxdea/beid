@@ -76,6 +76,19 @@ escapes or code-span whitespace normalized; it is not a substitute for source.
 Use `document.range_of(node)` when you also need to verify that the node belongs
 to this document, or `document.include_node?(node)` for a boolean check.
 
+## Walk nodes by type
+
+`each_node` yields nodes in source order. Pass node types to select them;
+without a block it returns an enumerator:
+
+```ruby
+require "beid"
+
+document = Beid::Document.parse("# See [a](/a)\n\n- [b](/b)\n")
+document.each_node(:link).map { |node| node.attributes[:destination] } # => ["/a", "/b"]
+document.each_node(:heading, :list).map(&:type) # => [:heading, :list]
+```
+
 ## Find nodes by byte offset
 
 ```ruby
@@ -117,13 +130,18 @@ offset # => 5
 document.position_at(offset) # => [0, 2]
 document.utf16_position_at(offset) # => [0, 3]
 document.position_at(document.source.bytesize) # => [1, 1]
+document.offset_at(0, 2) # => 5
+document.utf16_offset_at(0, 3) # => 5
 ```
 
 The emoji occupies four UTF-8 bytes, one Unicode codepoint, and two UTF-16 code
 units. These columns are not visual widths or grapheme counts.
 Unlike node lookup, position lookup accepts the end offset of a nonempty document.
-Both position methods reject invalid offsets or split UTF-8 characters with
-`RangeError`; invalid source encoding raises `EncodingError`.
+`offset_at` and `utf16_offset_at` are the inverse conversions. A column may be
+the end of its line, before the line ending.
+These methods reject invalid offsets, lines, or columns, including ones that
+split a UTF-8 character or a UTF-16 surrogate pair, with `RangeError`; invalid
+source encoding raises `EncodingError`.
 
 ## Edit Markdown
 

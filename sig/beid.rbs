@@ -23,11 +23,15 @@ module Beid
     attr_reader diagnostics: Array[String]
 
     def self.parse: (String text, ?gfm: bool, ?front_matter: bool) -> Document
+    def each_node: (*Symbol types) { (Node node) -> void } -> self
+                 | (*Symbol types) -> Enumerator[Node, self]
     def nodes_at: (Integer offset) -> Array[Node]
     def node_at: (Integer offset) -> Node?
     def range_of: (Node node) -> Range[Integer]
     def position_at: (Integer offset) -> [ Integer, Integer ]
     def utf16_position_at: (Integer offset) -> [ Integer, Integer ]
+    def offset_at: (Integer line, Integer column) -> Integer
+    def utf16_offset_at: (Integer line, Integer column) -> Integer
     def valid?: () -> bool
     def to_s: () -> String
     def include_node?: (Node node) -> bool

@@ -408,6 +408,27 @@ RSpec.describe Beid do
       expect { document.utf16_position_at(2) }.to raise_error(RangeError)
     end
 
+    it "converts codepoint and UTF-16 positions back to byte offsets" do
+      document = described_class.parse("a\u{1F600}b\r\n\u6b21\n")
+      offsets = [0, 1, 5, 6, 8, 11, 12]
+
+      expect(offsets.map { |offset| document.offset_at(*document.position_at(offset)) }).to eq(offsets)
+      expect(offsets.map { |offset| document.utf16_offset_at(*document.utf16_position_at(offset)) }).to eq(offsets)
+      expect { document.offset_at(0, 4) }.to raise_error(RangeError)
+      expect { document.offset_at(3, 0) }.to raise_error(RangeError)
+      expect { document.offset_at(-1, 0) }.to raise_error(RangeError)
+      expect { document.utf16_offset_at(0, 2) }.to raise_error(RangeError, /surrogate/)
+    end
+
+    it "walks nodes in source order, optionally by type" do
+      document = described_class.parse("# a *b*\n\n- [c](d)\n")
+
+      expect(document.each_node.map(&:type))
+        .to eq(%i[document heading text emphasis text list list_item paragraph link text])
+      expect(document.each_node(:link, :emphasis).map(&:type)).to eq(%i[emphasis link])
+      expect(document.each_node(:image) { raise "none expected" }).to equal(document)
+    end
+
     it "returns nodes from outermost to innermost at a source byte" do
       document = described_class.parse("# **bold**\n")
       offset = document.source.index("bold")
