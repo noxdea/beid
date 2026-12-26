@@ -36,9 +36,10 @@ string later does not change the document.
 | `gfm` | `true` | Recognize extensions such as tables, task lists, strikethrough, footnotes, and bare links. |
 | `front_matter` | `true` | Recognize an initial `---` block terminated by `---` or `...`, retaining its contents as raw text. |
 
-A bare `https://` or `http://` URL, a `www.` address, or an e-mail address is a
-`:link` node with `autolink: true` and no marker. As on GitHub, one inside an
-open `[` stays text, and closing punctuation is not part of the link.
+A bare `https://`, `http://`, or `ftp://` URL, a `www.` address, or an e-mail
+address, also after `mailto:` or `xmpp:`, is a `:link` node with `autolink: true`
+and no marker. As on GitHub, a URL or `www.` address inside an open `[` stays
+text, and closing punctuation is not part of the link.
 
 Pass `gfm: false, front_matter: false` to disable those extensions. HTML-comment
 directives and fenced divs are recognized independently of these options.

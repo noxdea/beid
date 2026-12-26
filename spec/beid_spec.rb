@@ -554,10 +554,16 @@ RSpec.describe Beid do
         .to eq([%w[https://a.test/x_y_z*q*r https://a.test/x_y_z*q*r], %w[www.b.test http://www.b.test], %w[c.d+e@f.test mailto:c.d+e@f.test]])
       expect(urls.call("(https://a.test/b_(c)) https://a.test/?q=1&copy; https://a.test/d<b>")).to eq(%w[https://a.test/b_(c) https://a.test/?q=1 https://a.test/d])
       expect(urls.call("**https://a.test** _http://localhost:3000/x_ \u898bhttps://b.test\u3000c")).to eq(%w[https://a.test http://localhost:3000/x https://b.test])
-      expect(urls.call("xhttps://a.test xwww.a.test http://a_b.test www. a@b a@b.c- /a@b.test `www.a.test`")).to eq([])
+      expect(urls.call("xhttps://a.test xwww.a.test http://a_b.test www. a@b a@b.c- xmpp:a@b `www.a.test`")).to eq([])
+      expect(urls.call("ftp://a.test/b. www._a.b.test http://\u{1f344}.test/ /a@b.test a@b@c.test")).to eq(["ftp://a.test/b", "www._a.b.test", "http://\u{1f344}.test/", "a@b.test", "b@c.test"])
+      expect(links.call("\u898bmailto:a@b.test. xmpp:a@b.test/c@d/e xmailto:a@b.test")).to eq([%w[mailto:a@b.test mailto:a@b.test], %w[xmpp:a@b.test/c@d xmpp:a@b.test/c@d], %w[a@b.test mailto:a@b.test]])
       expect(links.call("[www.a.test](/u) [1] www.b.test")).to eq([%w[www.a.test /u], %w[www.b.test http://www.b.test]])
       expect(links.call("| a |\n| - |\n| www.a.test/b\\|c |\n")).to eq([%w[www.a.test/b|c http://www.a.test/b|c]])
       expect(links.call("https://a.test a@b.test", gfm: false)).to eq([])
+      expect(links.call("[to a@b.test, www.a.test] [c@d.test")).to eq([%w[a@b.test mailto:a@b.test], %w[c@d.test mailto:c@d.test]])
+      labeled = described_class.parse("[to a@b.test *now*](/u)").each_node(:link).to_a
+      expect(labeled.map { |link| link.attributes[:destination] }).to eq(["/u"])
+      expect(labeled.first.children.map(&:type)).to eq(%i[text emphasis])
 
       source = "\u898b www.a.test.\n"
       link = described_class.parse(source).each_node(:link).first
@@ -565,6 +571,28 @@ RSpec.describe Beid do
       expect(link.marker).to be_nil
       expect(link.children.map(&:text)).to eq(["www.a.test"])
       expect(described_class.parse("\xE9 www.a.test".b).each_node(:link).to_a).to eq([])
+    end
+
+    it "starts and ends tables where GitHub does" do
+      types = ->(source) { described_class.parse(source).root.children.map(&:type) }
+      expect(types.call("a\n|:-|\nb\n")).to eq(%i[table])
+      expect(types.call("a\n- |\n")).to eq(%i[paragraph list])
+      expect(types.call("a | b\n    --- | ---\n")).to eq(%i[paragraph])
+      expect(types.call("> | a |\n|---|\n")).to eq(%i[block_quote])
+      expect(described_class.parse("> | a |\n|---|\n").each_node(:table).to_a).to eq([])
+      ["2. b\n", "- \n", "<b>\n"].zip(%i[ordered_list list html_block]).each do |source, type|
+        expect(types.call("| a |\n|---|\n| 1 |\n#{source}")).to eq([:table, type])
+      end
+    end
+
+    it "reads the first line after a task's checkbox as a paragraph" do
+      types = ->(source) { described_class.parse(source).each_node(:list_item).first.children.map(&:type) }
+      ["- [ ] 1. buy\nmore\n", "- [x] # a\n", "- [ ] > a\n", "- [ ] ---\n", "* [ ]     a\n"].each do |source|
+        expect(types.call(source)).to eq(%i[task_checkbox paragraph]), source
+      end
+      expect(types.call("- [ ] - a\n  - b\n")).to eq(%i[task_checkbox paragraph list])
+      expect(types.call("- [ ] a\n  ===\n")).to eq(%i[task_checkbox heading])
+      expect(types.call("- 1. buy\n")).to eq(%i[ordered_list])
     end
 
     it "parses hostile nesting and delimiter runs in linear time" do
@@ -837,7 +865,7 @@ RSpec.describe Beid do
       parsed = Beid::Document.parse("See www.a.test.\n")
       link = parsed.each_node(:link).first
       expect(described_class.set_attribute(parsed, link, :destination, "https://b.test/c").to_s).to eq("See https://b.test/c.\n")
-      expect(described_class.set_attribute(parsed, link, :destination, "ftp://b.test").to_s).to eq("See <ftp://b.test>.\n")
+      expect(described_class.set_attribute(parsed, link, :destination, "irc://b.test").to_s).to eq("See <irc://b.test>.\n")
     end
 
     it "keeps replacement text within its table cell, code span, and reference" do

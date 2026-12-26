@@ -19,15 +19,19 @@ module Beid
       "<![CDATA[" => /<!\[CDATA\[.*?\]\]>/m
     }.freeze
     HTML_DECLARATION = /<![A-Za-z][^>]*>/
-    BARE_LINK = /[Hh][Tt][Tt][Pp][Ss]?:\/\/|www\.|@/
-    BARE_HOST = /[\p{L}\p{N}][\p{L}\p{M}\p{N}_.-]*/
+    BARE_LINK = /(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp]):\/\/|www\.|@/
+    BARE_LINK_START = /\A(?:[A-Za-z]+:\/\/|www\.)/
+    BARE_HOST = /[^\p{P}[:space:]$+<=>^`|~][[^\p{P}[:space:]$+<=>^`|~]_.-]*/
+    WWW_HOST = /[_-]*#{BARE_HOST}/
     EMAIL_HOST = /(?>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)(?<![_-])(?!@)/
+    EMAIL_SCHEME = /(?<![A-Za-z0-9])(?:mailto|xmpp):\z/
+    XMPP_RESOURCE = /\/[A-Za-z0-9@.]*[A-Za-z0-9@]/
     LETTERS = [*"A".."Z", *"a".."z"].join.bytes.freeze
     ALPHANUMERICS = [*LETTERS, *"0123456789".bytes].freeze
     EMAIL_NAME = [*ALPHANUMERICS, *"._+-".bytes].freeze
     BEFORE_WWW = " \t\r\n*_~(".bytes.freeze
     CLOSING_PUNCTUATION = "?!.,:*_~'\"".bytes.freeze
-    private_constant :BARE_LINK, :BARE_HOST, :EMAIL_HOST, :LETTERS, :ALPHANUMERICS, :EMAIL_NAME, :BEFORE_WWW,
+    private_constant :BARE_LINK, :BARE_LINK_START, :BARE_HOST, :WWW_HOST, :EMAIL_HOST, :EMAIL_SCHEME, :XMPP_RESOURCE, :LETTERS, :ALPHANUMERICS, :EMAIL_NAME, :BEFORE_WWW,
       :CLOSING_PUNCTUATION
     LINK_SPACE = /[ \t]*(?:(?:\r\n|\r|\n)[ \t]*)?/
     LINK_LABEL = /\[((?:[^\\\[\]]|\\.){0,999})\]/m
@@ -103,8 +107,8 @@ module Beid
       while scanner.skip_until(BARE_LINK)
         first = scanner.pos - scanner.matched_size
         links << case scanner.matched
-        when "@" then [email_range(scanner, first, links.last ? links.last.first.end : 0), "mailto:"]
-        when "www." then [(url_range(scanner, first) if first.zero? || BEFORE_WWW.include?(text.getbyte(first - 1))), "http://"]
+        when "@" then email_link(scanner, first, links.last ? links.last.first.end : 0)
+        when "www." then [(url_range(scanner, first, WWW_HOST) if first.zero? || BEFORE_WWW.include?(text.getbyte(first - 1))), "http://"]
         else [(url_range(scanner, first) if first.zero? || !LETTERS.include?(text.getbyte(first - 1))), ""]
         end
         links.pop unless links.last.first
@@ -112,8 +116,8 @@ module Beid
       links
     end
 
-    def self.url_range(scanner, first)
-      host = scanner.scan(BARE_HOST)
+    def self.url_range(scanner, first, pattern = BARE_HOST)
+      host = scanner.scan(pattern)
       return if host.nil? || host[/\A.*[^_.]/m].split(".").last(2).any? { |label| label.include?("_") }
 
       scanner.skip(/[^[:space:]<]+/)
@@ -141,16 +145,20 @@ module Beid
     end
     private_class_method :url_size
 
-    def self.email_range(scanner, at, limit)
+    def self.email_link(scanner, at, limit)
       text = scanner.string
       first = at
       first -= 1 while first > limit && EMAIL_NAME.include?(text.getbyte(first - 1))
       first += 1 while first < at && !ALPHANUMERICS.include?(text.getbyte(first))
-      return if first == at || (first.positive? && "/@".bytes.include?(text.getbyte(first - 1))) || !scanner.skip(EMAIL_HOST)
+      return [] if first == at || !scanner.skip(EMAIL_HOST)
 
-      first...scanner.pos
+      scheme = text.byteslice([limit, first - 8].max...first).b[EMAIL_SCHEME] if first > limit && text.getbyte(first - 1) == 0x3a
+      return [first...scanner.pos, "mailto:"] unless scheme
+
+      scanner.skip(XMPP_RESOURCE) if scheme == "xmpp:"
+      [(first - scheme.bytesize)...scanner.pos, ""]
     end
-    private_class_method :email_range
+    private_class_method :email_link
 
     # `lines` maps offsets back to the document when the text is not contiguous there.
     def initialize(source, base_offset, gfm: true, references: {}, lines: nil, table_cell: false)
@@ -158,6 +166,7 @@ module Beid
       @table_cell = table_cell
       @pieces = []
       @brackets = []
+      @emails = {}.compare_by_identity
       @inactive_brackets = 0
       @unclosed_html = []
       @plain_finish = 0
@@ -197,12 +206,16 @@ module Beid
     end
 
     # Consumes a bare link, or the plain text before the next one. As in GitHub's parser, an
-    # open bracket keeps its content free for a link's label.
+    # open bracket keeps its content free for a link's label, except for e-mail addresses.
     def scan_bare_link(first)
       @bare_links.shift while @bare_links.any? && @bare_links.first.first.begin < first
       link, prefix = @bare_links.first
       return unless link
-      return push_bare_link(link, prefix) if link.begin == first && @brackets.empty?
+      if link.begin == first && (@brackets.empty? || (email = !@source.byteslice(link).match?(BARE_LINK_START)))
+        push_bare_link(link, prefix)
+        @emails[@pieces.last] = link if email
+        return true
+      end
 
       # The run of plain text is measured once, however many links divide it.
       @plain_finish = first + @scanner.match?(PLAIN).to_i if @plain_finish <= first
@@ -222,6 +235,21 @@ module Beid
         label: label, destination: prefix + label, title: nil, autolink: true, destination_range: range(link.begin, link.end)
       }, [child])
       @previous = label[-1]
+    end
+
+    # A link's label cannot contain the links made for e-mail addresses while it was open.
+    def without_emails(pieces)
+      return pieces if @emails.empty?
+
+      pieces.each_with_object([]) do |piece, result|
+        email = @emails[piece]
+        piece = Text.new(email.begin, email.end) if email
+        if piece.is_a?(Text) && (last = result.last).is_a?(Text) && last.finish == piece.start
+          result[-1] = Text.new(last.start, piece.finish)
+        else
+          result << piece
+        end
+      end
     end
 
     def push_text(first)
@@ -342,7 +370,7 @@ module Beid
         return
       end
 
-      @pieces << node(type, opener.start, @scanner.pos, opener.image ? "![" : "[", attributes, opener.image ? [] : resolve_emphasis(inner))
+      @pieces << node(type, opener.start, @scanner.pos, opener.image ? "![" : "[", attributes, opener.image ? [] : resolve_emphasis(without_emails(inner)))
       # A link cannot contain another link, so brackets still open here can only start images.
       @inactive_brackets = @brackets.length unless opener.image
     end

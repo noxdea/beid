@@ -150,6 +150,7 @@ module Beid
     def parse_block(index)
       line = @lines[index]
       text = line.text
+      return parse_paragraph_start(index) if line.lazy
 
       return parse_fence(index) if fence_opening(text)
       return parse_div(index) if nestable? && text.match?(DIV)
@@ -160,12 +161,13 @@ module Beid
       return [parse_comment_directive(index), index + 1] if directive_comment(text)
       return parse_html(index) if text.match?(HTML_BLOCK_START) || html_tag_line?(text)
       return parse_footnote(index) if @gfm && text.match?(FOOTNOTE)
-      if (definition = parse_link_definition(index))
-        return definition
-      end
-      return parse_table(index) if table_start?(index)
       return [parse_heading(index), index + 1] if text.match?(HEADING)
-      parse_paragraph(index)
+      parse_paragraph_start(index)
+    end
+
+    # The first line after a task's checkbox, like a lazy one, starts no other block.
+    def parse_paragraph_start(index)
+      parse_link_definition(index) || (table_start?(index) ? parse_table(index) : parse_paragraph(index))
     end
 
     def nestable?
@@ -280,6 +282,7 @@ module Beid
         checkbox = Draft.new(type: :task_checkbox, range: line.origin...(line.origin + task.end(0)), marker: task[1],
                              attributes: { checked: task[1] != " " }, children: [])
         line.text = task.post_match
+        line.lazy = !line.blank?
         line.origin = line.list_origin = checkbox.range.end
       end
       attributes = { content_range: line.origin...content_finish, ordered: initial[2],
@@ -298,8 +301,8 @@ module Beid
 
     # Adds the lines that belong to a container indented by columns, up to its last line with content.
     def collect_container(index, lines, columns)
-      paragraph = ParagraphState.new(false)
-      track_paragraph(paragraph, lines.last.text)
+      paragraph = ParagraphState.new(lines.last.lazy)
+      track_paragraph(paragraph, lines.last.text) unless paragraph.open
       while index < @lines.length
         line = @lines[index]
         if line.blank?
@@ -457,7 +460,8 @@ module Beid
 
     def table_start?(index)
       separator = @lines[index + 1]
-      @gfm && separator && separator.text.include?("|") && @lines[index].text.include?("|") &&
+      @gfm && separator && !separator.lazy && separator.text.include?("|") && !indented_code_start?(separator) &&
+        !interrupting?(separator.text) &&
         separator.text.match?(TABLE_SEPARATOR) && table_cells(@lines[index]).length == table_cells(separator).length
     end
 
@@ -471,12 +475,18 @@ module Beid
       rows = [table_row(first, :header, aligns),
               make(:table_separator, separator.start, separator.finish, marker: separator.text)]
       index += 2
-      while index < @lines.length && !@lines[index].blank? && !interrupting?(@lines[index].text)
+      while index < @lines.length && table_continues?(@lines[index])
         rows << table_row(@lines[index], :body, aligns)
         index += 1
       end
       [make(:table, first.start, @lines[index - 1].finish, marker: "|",
             attributes: { alignments: aligns }, children: rows), index]
+    end
+
+    # Unlike a paragraph, a table ends at every list marker and HTML tag.
+    def table_continues?(line)
+      !line.blank? && !line.lazy && !interrupting?(line.text) && !list_marker(line) && !html_tag_line?(line.text) &&
+        !indented_code_start?(line)
     end
 
     # Returns each cell's text and its offset in the text being parsed.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Read the text after a task's checkbox as a paragraph, as GitHub does. `- [ ] 1. buy` gave a nested list.
+- End a table at any list marker or HTML tag, accept a one-column header without a pipe, and leave a separator outside the block quote or list item alone.
+- Link bare `ftp://` URLs, `mailto:` and `xmpp:` addresses, hosts such as `www._a.b.com`, addresses after a `/`, and addresses in brackets that do not form a link.
+
 ## 0.2.0 - 2026-12-24
 
 - Parse inline Markdown in linear time. Long paragraphs, unmatched brackets, and nested emphasis no longer take seconds to parse, and containers nested more than 100 levels deep no longer exhaust the stack.
