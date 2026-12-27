@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-28
 
 - Read the text after a task's checkbox as a paragraph, as GitHub does. `- [ ] 1. buy` gave a nested list.
 - End a table at any list marker or HTML tag, accept a one-column header without a pipe, and leave a separator outside the block quote or list item alone.
