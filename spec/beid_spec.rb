@@ -513,6 +513,55 @@ RSpec.describe Beid do
       expect(described_class.parse("| a | b |\n| --- |\n").root.children.map(&:type)).to eq([:paragraph])
     end
 
+    it "reads front matter only at the start and only when it is closed" do
+      source = "---\r\ntitle: x\r\n...\r\n# A\r\n"
+      document = described_class.parse(source)
+      front_matter, heading = document.root.children
+
+      expect(document.front_matter).to eq("title: x\r\n")
+      expect([front_matter.type, heading.type]).to eq(%i[front_matter heading])
+      expect(source.byteslice(front_matter.range)).to eq("---\r\ntitle: x\r\n...\r\n")
+      expect(source.byteslice(front_matter.attributes[:content_range])).to eq("title: x\r\n")
+      ["---\ntitle: x\n", "a\n\n---\nb\n---\n"].each do |other|
+        expect(described_class.parse(other).front_matter).to be_nil
+      end
+    end
+
+    it "reads the alignment of table columns" do
+      table = described_class.parse("| a | b | c | d |\n|:--|:-:|--:|---|\n| 1 | 2 | 3 | 4 |\n").root.children.first
+
+      expect(table.attributes[:alignments]).to eq([:left, :center, :right, nil])
+      expect(table.children.last.children.map { |cell| cell.attributes[:alignment] }).to eq([:left, :center, :right, nil])
+    end
+
+    it "tells checked tasks from open ones" do
+      items = described_class.parse("- [x] a\n- [X] b\n- [ ] c\n- d\n").each_node(:list_item)
+
+      expect(items.map { |item| item.attributes.values_at(:task, :checked) })
+        .to eq([[true, true], [true, true], [true, false], [false, nil]])
+      expect(items.first(3).map { |item| item.children.first.attributes[:checked] }).to eq([true, true, false])
+    end
+
+    it "keeps the exclamation mark before a footnote reference as text" do
+      source = "x ![^1] [^]\n"
+      children = described_class.parse(source).root.children.first.children
+
+      expect(children.map { |node| [node.type, source.byteslice(node.range)] })
+        .to eq([[:text, "x !"], [:footnote_reference, "[^1]"], [:text, " [^]"]])
+      expect(children[1].attributes[:identifier]).to eq("1")
+    end
+
+    it "continues a paragraph lazily after a code or HTML block, but not the block itself" do
+      children = ->(source) { described_class.parse(source).root.children.map { |node| [node.type, node.children.map(&:type)] } }
+
+      ["> ```\n> a\n> ```\n", "> <!-- a\n> b -->\n", "> <!-- a -->\n"].each do |block|
+        expect(children.call("#{block}> b\nlazy\n").map(&:first)).to eq([:block_quote]), block
+      end
+      ["> ```\n> a\n", "> <!-- a\n", "> <!-- a\n> b\n"].each do |block|
+        expect(children.call("#{block}lazy\n").map(&:first)).to eq(%i[block_quote paragraph]), block
+      end
+    end
+
     it "keeps wrapped lines of a footnote definition" do
       footnotes = described_class.parse("[^a]: one\n    two\n[^b]: three\n").root.children
 
@@ -552,6 +601,7 @@ RSpec.describe Beid do
 
       expect(links.call("See https://a.test/x_y_z*q*r, www.b.test, and c.d+e@f.test."))
         .to eq([%w[https://a.test/x_y_z*q*r https://a.test/x_y_z*q*r], %w[www.b.test http://www.b.test], %w[c.d+e@f.test mailto:c.d+e@f.test]])
+      expect(urls.call("https://a.test/b; https://a.test/?a&b;; www.a.test/1;)")).to eq(%w[https://a.test/b https://a.test/?a www.a.test/1])
       expect(urls.call("(https://a.test/b_(c)) https://a.test/?q=1&copy; https://a.test/d<b>")).to eq(%w[https://a.test/b_(c) https://a.test/?q=1 https://a.test/d])
       expect(urls.call("**https://a.test** _http://localhost:3000/x_ \u898bhttps://b.test\u3000c")).to eq(%w[https://a.test http://localhost:3000/x https://b.test])
       expect(urls.call("xhttps://a.test xwww.a.test http://a_b.test www. a@b a@b.c- xmpp:a@b `www.a.test`")).to eq([])
@@ -646,6 +696,8 @@ RSpec.describe Beid do
       expect { document.offset_at(0, 4) }.to raise_error(RangeError)
       expect { document.offset_at(3, 0) }.to raise_error(RangeError)
       expect { document.offset_at(-1, 0) }.to raise_error(RangeError)
+      expect { document.offset_at(0, -1) }.to raise_error(RangeError)
+      expect { document.utf16_offset_at(0, 5) }.to raise_error(RangeError, /outside the line/)
       expect { document.utf16_offset_at(0, 2) }.to raise_error(RangeError, /surrogate/)
     end
 
@@ -665,6 +717,8 @@ RSpec.describe Beid do
       expect(document.node_at(offset).type).to eq(:text)
       expect(document.node_at(document.source.bytesize)).to be_nil
       expect { document.nodes_at(document.source.bytesize + 1) }.to raise_error(RangeError)
+      expect { document.nodes_at(-1) }.to raise_error(RangeError)
+      expect(described_class.parse("").nodes_at(0).map(&:type)).to eq([:document])
     end
 
     it "keeps the source immutable and safely retains invalid UTF-8 bytes" do
@@ -678,6 +732,8 @@ RSpec.describe Beid do
       expect(fallback.to_s.b).to eq(invalid.b)
       expect(fallback.root.children.first.type).to eq(:text)
       expect(fallback.valid?).to be(false)
+      expect { fallback.position_at(0) }.to raise_error(EncodingError)
+      expect { fallback.offset_at(0, 0) }.to raise_error(EncodingError)
     end
   end
 
@@ -687,7 +743,13 @@ RSpec.describe Beid do
       expect(described_class.parse(source)).to eq("layout" => "two-column")
       expect(described_class.render("layout" => "two-column")).to eq(source)
       expect(described_class.parse("<!-- ordinary comment -->")).to be_nil
-      expect { described_class.render("layout" => "wide -->\nunsafe") }.to raise_error(ArgumentError)
+      expect(described_class.render(layout: :wide)).to eq("<!-- layout: wide -->")
+      ["wide --> unsafe", "wide\nunsafe"].each do |value|
+        expect { described_class.render("layout" => value) }.to raise_error(ArgumentError, /value/)
+      end
+      expect { described_class.render("1layout" => "x") }.to raise_error(ArgumentError, /key/)
+      expect { described_class.render("a" => "x", "b" => "y") }.to raise_error(ArgumentError, /one key-value pair/)
+      expect { described_class.render("layout") }.to raise_error(TypeError)
     end
   end
 
@@ -821,6 +883,24 @@ RSpec.describe Beid do
       expect(moved("[^f]: a\n\n    b\n\n    c", :paragraph, 1, before: 0)).to eq("[^f]: a\n\n    c\n\n    b\n\n")
     end
 
+    it "moves inline nodes" do
+      parsed = Beid::Document.parse("*a* **b** c\n")
+      emphasis, _, strong = parsed.root.children.first.children
+
+      expect(described_class.move(parsed, emphasis, after: strong).to_s).to eq(" **b***a* c\n")
+      expect(described_class.move(parsed, strong, before: emphasis).to_s).to eq("**b***a*  c\n")
+    end
+
+    it "rejects a move without one target outside the node" do
+      parsed = Beid::Document.parse("> a\n>\n> b\n\nc\n")
+      quote, last = parsed.root.children
+
+      expect { described_class.move(parsed, quote) }.to raise_error(ArgumentError, /exactly one/)
+      expect { described_class.move(parsed, quote, before: last, after: last) }.to raise_error(ArgumentError, /exactly one/)
+      expect { described_class.move(parsed, quote, after: quote) }.to raise_error(ArgumentError, /itself/)
+      expect { described_class.move(parsed, quote, after: quote.children.first) }.to raise_error(ArgumentError, /overlap/)
+    end
+
     it "leaves a block that is already in place" do
       expect(moved("a\n\nb", :paragraph, 1, after: 0)).to eq("a\n\nb")
       expect(moved("a\n\nb", :paragraph, 0, before: 1)).to eq("a\n\nb")
@@ -834,6 +914,15 @@ RSpec.describe Beid do
       expect(described_class.set_attribute(document, heading, :level, 2).to_s).to start_with("## Title\n")
       expect(described_class.set_attribute(document, link, :destination, "https://new.test").to_s).to include("[link](https://new.test)")
       expect(described_class.set_directive(document, directive, :layout, "wide").to_s).to include("<!-- layout: wide -->")
+    end
+
+    it "keeps the underline of a setext heading and accepts the levels of an ATX heading" do
+      parsed = Beid::Document.parse("# a\n\nb\n=\n")
+      atx, setext = parsed.root.children
+
+      expect([1, 6].map { |level| described_class.set_attribute(parsed, atx, :level, level).to_s.lines.first }).to eq(["# a\n", "###### a\n"])
+      expect([1, 2].map { |level| described_class.set_attribute(parsed, setext, :level, level).to_s.lines.last }).to eq(["===\n", "---\n"])
+      expect { described_class.set_attribute(parsed, atx, :level, 0) }.to raise_error(ArgumentError)
     end
 
     def replaced(source, type, text)
@@ -871,6 +960,10 @@ RSpec.describe Beid do
     it "keeps replacement text within its table cell, code span, and reference" do
       table = "| `a` | b |\n| - | - |\n"
       expect(replaced(table, :code_span, "x|y").each_node(:code_span).first.text).to eq("x|y")
+      expect(replaced(table, :code_span, "x|y").to_s).to eq("| `x\\|y` | b |\n| - | - |\n")
+      expect(replaced("| *a* | b |\n| - | - |\n", :emphasis, "x|y").to_s).to eq("| *x\\|y* | b |\n| - | - |\n")
+      expect(replaced("`a`\n", :code_span, "x|y").to_s).to eq("`x|y`\n")
+      expect(replaced("**a** b\n", :strong, "x").to_s).to eq("**x** b\n")
       expect(replaced("`a`\n", :code_span, "`x").each_node(:code_span).first.text).to eq("`x")
       expect(replaced("[a]\n\n[a]: /u\n", :link, "new").to_s).to eq("[new][a]\n\n[a]: /u\n")
     end
@@ -928,6 +1021,13 @@ RSpec.describe Beid do
       expect { described_class.remove(document, foreign) }.to raise_error(ArgumentError)
       expect { described_class.set_attribute(document, document.root.children.first, :level, 7) }.to raise_error(ArgumentError)
       expect { described_class.set_attribute(document, paragraph, :unknown, "x") }.to raise_error(ArgumentError)
+      expect { described_class.set_directive(document, paragraph, :layout, "x") }.to raise_error(ArgumentError)
+      expect { described_class.edit_range(document, paragraph, 0...paragraph.range.end, "x") }.to raise_error(ArgumentError)
+      link = document.each_node(:link).first
+      expect { described_class.set_attribute(document, link, :destination, "a\nb") }.to raise_error(ArgumentError)
+      %i[replace replace_text insert_before insert_after edit].each do |name|
+        expect { described_class.public_send(name, document, paragraph, nil) }.to raise_error(TypeError), name.to_s
+      end
     end
   end
 end
