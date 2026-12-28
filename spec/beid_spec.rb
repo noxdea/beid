@@ -1018,7 +1018,13 @@ RSpec.describe Beid do
       paragraph = document.root.children.find { |node| node.type == :paragraph }
       foreign = Beid::Document.parse("paragraph").root.children.first
 
-      expect { described_class.remove(document, foreign) }.to raise_error(ArgumentError)
+      [[:remove], [:replace, "x"], [:replace_text, "x"], [:insert_before, "x"], [:insert_after, "x"], [:edit, "x"],
+       [:edit_range, 0...1, "x"], [:set_attribute, :level, 1], [:set_directive, :a, "x"]].each do |name, *arguments|
+        expect { described_class.public_send(name, document, foreign, *arguments) }.to raise_error(ArgumentError, /belong/), name.to_s
+      end
+      expect { described_class.move(document, foreign, after: paragraph) }.to raise_error(ArgumentError, /belong/)
+      expect { described_class.move(document, paragraph, after: foreign) }.to raise_error(ArgumentError, /belong/)
+      expect { document.range_of("x") }.to raise_error(TypeError)
       expect { described_class.set_attribute(document, document.root.children.first, :level, 7) }.to raise_error(ArgumentError)
       expect { described_class.set_attribute(document, paragraph, :unknown, "x") }.to raise_error(ArgumentError)
       expect { described_class.set_directive(document, paragraph, :layout, "x") }.to raise_error(ArgumentError)
