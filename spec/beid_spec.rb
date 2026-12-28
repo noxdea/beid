@@ -645,6 +645,134 @@ RSpec.describe Beid do
       expect(types.call("- 1. buy\n")).to eq(%i[ordered_list])
     end
 
+    def tree(node)
+      shown = node.attributes.slice(:content_range, :destination_range, :label_range, :marker_range, :comment_range,
+                                    :text, :label, :identifier, :title, :start, :checked, :closed, :literal)
+      head = ["#{node.type} #{node.range}", node.marker&.inspect, *shown.map { |key, value| "#{key.to_s.delete_suffix("_range")}=#{value.inspect}" }]
+      head.compact.join(" ") + (node.children.empty? ? "" : " [#{node.children.map { |child| tree(child) }.join(", ")}]")
+    end
+
+    def trees(source, **options) = described_class.parse(source, **options).root.children.map { |node| tree(node) }
+
+    it "gives blocks the ranges and contents that their markers leave" do
+      {
+        "---\n---\nb" => [
+          'front_matter 0...8 "---" content=4...4 text=""',
+          'paragraph 8...9 content=8...9 [text 8...9 text="b"]'
+        ],
+        "  <!-- k: v -->  \na" => [
+          'directive 0...18 "<!-- k: v -->" comment=2...15',
+          'paragraph 18...19 content=18...19 [text 18...19 text="a"]'
+        ],
+        "  # a" => ["heading 0...5 \"#\" content=4...5 marker=2...3 [text 4...5 text=\"a\"]"],
+        "a\n ==" => ['heading 0...5 "==" content=0...1 marker=3...5 [text 0...1 text="a"]'],
+        "> |a|\n> |-|" => ['block_quote 0...11 ">" [table 2...11 "|" [table_row 2...6 "|" [table_cell 3...4 "|" [text 3...4 text="a"]], table_separator 8...11 "|-|"]]'],
+        "::: a\n:::\n\n<div>\n:::\nx" => [
+          'directive 0...10 ":::" closed=true',
+          "html_block 11...22 text=\"<div>\\n:::\\nx\""
+        ],
+        "::: a\n:::\n\n::: b\n<div>\n:::\nx" => [
+          'directive 0...10 ":::" closed=true',
+          "directive 11...27 \":::\" closed=true [html_block 17...23 text=\"<div>\\n\"]",
+          'paragraph 27...28 content=27...28 [text 27...28 text="x"]'
+        ],
+        ":::a" => ['directive 0...4 ":::" closed=false'],
+        "  <x-y>\n*a*" => ["html_block 0...11 text=\"  <x-y>\\n*a*\""],
+        "[a]: /u\n'x' y" => [
+          'link_definition 0...8 "[" destination=5...7 label="a" title=nil',
+          "paragraph 8...13 content=8...13 [text 8...13 text=\"'x' y\"]"
+        ],
+        "[a]:\nb" => ['link_definition 0...6 "[" destination=5...6 label="a" title=nil'],
+        "[a]: /b|c\n-|-" => [
+          'link_definition 0...10 "[" destination=5...9 label="a" title=nil',
+          'paragraph 10...13 content=10...13 [text 10...13 text="-|-"]'
+        ],
+        "[^1]: n" => ['footnote_definition 0...7 "[^1]:" content=6...7 identifier="1" [text 6...7 text="n"]'],
+        "[^1]: n\n===" => [
+          'footnote_definition 0...8 "[^1]:" content=6...7 identifier="1" [text 6...7 text="n"]',
+          'paragraph 8...11 content=8...11 [text 8...11 text="==="]'
+        ],
+        "> a\n> b\nc" => ['block_quote 0...9 ">" [paragraph 2...9 content=2...9 [text 2...3 text="a", softbreak 3...4, text 6...7 text="b", softbreak 7...8, text 8...9 text="c"]]'],
+        "> a\nb|c\n> -|-" => ['block_quote 0...13 ">" [paragraph 2...13 content=2...13 [text 2...3 text="a", softbreak 3...4, text 4...7 text="b|c", softbreak 7...8, text 10...13 text="-|-"]]'],
+        "> ``` r\n> a\n> ```\n> c\nd" => ["block_quote 0...23 \">\" [code_block 2...18 \"```\" content=10...12 text=\"a\\n\" closed=true, paragraph 20...23 content=20...23 [text 20...21 text=\"c\", softbreak 21...22, text 22...23 text=\"d\"]]"],
+        "> ```\n> ```" => ['block_quote 0...11 ">" [code_block 2...11 "```" content=8...8 text="" closed=true]'],
+        "  ```a`b" => ['paragraph 2...8 content=2...8 [text 2...8 text="```a`b"]']
+      }.each { |source, expected| expect(trees(source)).to eq(expected), source.inspect }
+    end
+
+    it "measures list items and quotes in columns, across tabs" do
+      {
+        "-\n" => ['list 0...2 "-" start=0 [list_item 0...2 "-" content=1...1 start=nil checked=nil]'],
+        "1) a" => ['ordered_list 0...4 "1)" start=1 [list_item 0...4 "1)" content=3...4 start=1 checked=nil [paragraph 3...4 content=3...4 [text 3...4 text="a"]]]'],
+        "- [x] a" => ['list 0...7 "-" start=0 [list_item 0...7 "-" content=6...7 start=nil checked=true [task_checkbox 2...6 "x" checked=true, paragraph 6...7 content=6...7 [text 6...7 text="a"]]]'],
+        "-\t\tx" => ['list 0...4 "-" start=0 [list_item 0...4 "-" content=2...4 start=nil checked=nil [code_block 2...4 "    " text="  x"]]'],
+        "-  \ta\n\n  b" => [
+          'list 0...6 "-" start=0 [list_item 0...6 "-" content=4...5 start=nil checked=nil [paragraph 4...6 content=4...5 [text 4...5 text="a"]]]',
+          'paragraph 9...10 content=9...10 [text 9...10 text="b"]'
+        ],
+        "- a\n\n      b\n  \t\t\n      c" => ["list 0...25 \"-\" start=0 [list_item 0...25 \"-\" content=2...3 start=nil checked=nil [paragraph 2...4 content=2...3 [text 2...3 text=\"a\"], code_block 7...25 \"    \" text=\"b\\n  \\nc\"]]"],
+        "- a\n\n      c\nb" => [
+          "list 0...13 \"-\" start=0 [list_item 0...13 \"-\" content=2...3 start=nil checked=nil [paragraph 2...4 content=2...3 [text 2...3 text=\"a\"], code_block 7...13 \"    \" text=\"c\\n\"]]",
+          'paragraph 13...14 content=13...14 [text 13...14 text="b"]'
+        ],
+        ">\t\tcode" => ['block_quote 0...7 ">" [code_block 2...7 "    " text="  code"]'],
+        " >\t\tx" => ['block_quote 0...5 ">" [code_block 3...5 "    " text=" x"]'],
+        "> - a\n>\n>  \t    c" => ['block_quote 0...17 ">" [list 2...17 "-" start=0 [list_item 2...17 "-" content=4...5 start=nil checked=nil [paragraph 4...6 content=4...5 [text 4...5 text="a"], code_block 12...17 "    " text="c"]]]']
+      }.each { |source, expected| expect(trees(source)).to eq(expected), source.inspect }
+    end
+
+    it "gives inline nodes the ranges and texts that their delimiters leave" do
+      {
+        "a  \nb" => 'text 0...1 text="a", linebreak 1...4 "  ", text 4...5 text="b"',
+        "*a* <http://a.b>" => 'emphasis 0...3 "*" text="a" [text 1...2 text="a"], text 3...4 text=" ", link 4...16 "<" destination=5...15 label="http://a.b" title=nil [text 5...15 text="http://a.b" literal=true]',
+        "![a](/u)" => 'image 0...8 "![" destination=5...7 label=2...3 label="a" title=nil',
+        "[^a [b] c]" => 'text 0...10 text="[^a [b] c]"',
+        "[www.a.b _c_](/u)" => 'link 0...17 "[" destination=14...16 label=1...12 label="www.a.b _c_" title=nil [text 1...9 text="www.a.b ", emphasis 9...12 "_" text="c" [text 10...11 text="c"]]',
+        "www.a.b/*, c*" => 'link 0...8 destination=0...8 label="www.a.b/" title=nil [text 0...8 text="www.a.b/" literal=true], emphasis 8...13 "*" text=", c" [text 9...12 text=", c"]',
+        "[*a* x@y.zz b](/u)" => 'link 0...18 "[" destination=15...17 label=1...13 label="*a* x@y.zz b" title=nil [emphasis 1...4 "*" text="a" [text 2...3 text="a"], text 4...13 text=" x@y.zz b"]',
+        "ab@c.dd" => 'link 0...7 destination=0...7 label="ab@c.dd" title=nil [text 0...7 text="ab@c.dd" literal=true]',
+        "._@a.bb" => 'text 0...7 text="._@a.bb"',
+        "http://a.b/c&x&;" => 'link 0...15 destination=0...15 label="http://a.b/c&x&" title=nil [text 0...15 text="http://a.b/c&x&" literal=true], text 15...16 text=";"',
+        "http://a.b/c))" => 'link 0...12 destination=0...12 label="http://a.b/c" title=nil [text 0...12 text="http://a.b/c" literal=true], text 12...14 text="))"',
+        "a**b*c***d" => 'text 0...1 text="a", strong 1...9 "**" text="b*c*" [text 3...4 text="b", emphasis 4...7 "*" text="c" [text 5...6 text="c"]], text 9...10 text="d"',
+        "a**b*c*****d" => 'text 0...1 text="a", strong 1...8 "**" text="b*c" [text 3...6 text="b*c"], text 8...12 text="***d"',
+        "x <!--a--><!--b-->" => 'text 0...2 text="x ", html_inline 2...10 text="<!--a-->", html_inline 10...18 text="<!--b-->"'
+      }.each do |source, expected|
+        expect(trees(source)).to eq(["paragraph 0...#{source.bytesize} content=0...#{source.bytesize} [#{expected}]"]), source.inspect
+      end
+      expect(trees("[^1]", gfm: false)).to eq(['paragraph 0...4 content=0...4 [text 0...4 text="[^1]"]'])
+    end
+
+    it "limits nested containers, link parentheses, and reference labels" do
+      limit = Beid::Parser::MAX_NESTING
+      ["> ", "- ", "::: a\n"].each do |marker|
+        containers = %i[block_quote list directive]
+        [limit, limit + 1].each do |count|
+          expect(described_class.parse(marker * count + "a").each_node(*containers).count).to eq(limit), marker
+        end
+      end
+      mixed = described_class.parse("::: a\n" * (limit - 1) + "> > b")
+      expect(mixed.each_node(:block_quote).count).to eq(1)
+      siblings = described_class.parse("::: a\n:::\n" * (limit + 1) + "> b")
+      expect(siblings.root.children.last.type).to eq(:block_quote)
+
+      links = [32, 33].map { |depth| described_class.parse("[a](#{"(" * depth}#{")" * depth})").each_node(:link).count }
+      expect(links).to eq([1, 0])
+      label = "b" * 999
+      expect(described_class.parse("#{"a" * 1_000} [#{label}]\n\n[#{label}]: /u").each_node(:link).count).to eq(1)
+    end
+
+    it "refuses sources and nodes of other types" do
+      expect { described_class.parse(nil) }.to raise_error(TypeError, /String/)
+      expect { described_class.parse("a").range_of("a") }.to raise_error(TypeError, /Node/)
+      expect(described_class.parse("a").include_node?("a")).to be(false)
+    end
+
+    it "keeps node attributes frozen" do
+      table, directive = described_class.parse("|a|\n|:-|\n\n<!-- k: v -->").root.children
+      expect([table.attributes[:alignments], directive.attributes[:values], directive.attributes[:values].values.first]).to all(be_frozen)
+    end
+
     it "parses hostile nesting and delimiter runs in linear time" do
       size = 2_000
       ["*a " * size, "a **b" * size, "[" * size + "a" + "]" * size, "![[]()" * size, "[a](" * size,
@@ -730,7 +858,8 @@ RSpec.describe Beid do
       invalid = String.new("bad\xFF").force_encoding(Encoding::UTF_8)
       fallback = described_class.parse(invalid)
       expect(fallback.to_s.b).to eq(invalid.b)
-      expect(fallback.root.children.first.type).to eq(:text)
+      expect(tree(fallback.root)).to eq('document 0...4 [text 0...4 text="bad\\xFF"]')
+      expect(described_class.parse("\xFF\u3042").node_at(2).type).to eq(:text)
       expect(fallback.valid?).to be(false)
       expect { fallback.position_at(0) }.to raise_error(EncodingError)
       expect { fallback.offset_at(0, 0) }.to raise_error(EncodingError)
@@ -813,6 +942,14 @@ RSpec.describe Beid do
       expect(document.to_s).to eq(source)
     end
 
+    it "ends a replacement as the replaced node ended" do
+      block = Beid::Document.parse("a\n\nb\n")
+      inline = Beid::Document.parse("[a](/u) b\n")
+      expect(described_class.replace(block, block.root.children.first, "").to_s).to eq("\nb\n")
+      expect(described_class.replace(inline, inline.each_node(:link).first, "x").to_s).to eq("x b\n")
+      expect { described_class.replace(block, block.root.children.first, "\xFF") }.to raise_error(Beid::Error, /invalid Markdown/)
+    end
+
     it "replaces text while keeping the heading marker and line endings" do
       heading = document.root.children.first
       edited = described_class.replace_text(document, heading, "New title")
@@ -880,6 +1017,10 @@ RSpec.describe Beid do
       expect(moved("- a\n\n  b\n\n  c\n", :paragraph, 0, after: 1)).to eq("- b\n\n  a\n\n  c\n")
       expect(moved("- a\n\n  b\n", :paragraph, 1, before: 0)).to eq("- b\n\n  a\n\n")
       expect(moved("- a\n  - b\n  - c\n", :list_item, 2, before: 1)).to eq("- a\n  - c\n  - b\n")
+      expect(moved("- a\n\nb\n", :paragraph, 0, after: 1)).to eq("- \n\nb\n\na\n")
+      parsed = Beid::Document.parse("- a\n# b\n")
+      item, heading = parsed.each_node(:paragraph, :heading).to_a
+      expect(described_class.move(parsed, heading, after: item).to_s).to eq("- a\n\n  # b\n")
       expect(moved("[^f]: a\n\n    b\n\n    c", :paragraph, 1, before: 0)).to eq("[^f]: a\n\n    c\n\n    b\n\n")
     end
 
@@ -889,6 +1030,15 @@ RSpec.describe Beid do
 
       expect(described_class.move(parsed, emphasis, after: strong).to_s).to eq(" **b***a* c\n")
       expect(described_class.move(parsed, strong, before: emphasis).to_s).to eq("**b***a*  c\n")
+
+      parsed = Beid::Document.parse("*a*`b`")
+      emphasis, code = parsed.root.children.first.children
+      expect(described_class.move(parsed, emphasis, after: code).to_s).to eq("`b`*a*")
+      expect(described_class.move(parsed, emphasis, before: code).to_s).to eq("*a*`b`")
+
+      parsed = Beid::Document.parse("a\n*b*- c\n\n    d\n")
+      emphasis, last = parsed.root.children.first.children.values_at(2, 3)
+      expect(described_class.move(parsed, emphasis, after: last).to_s).to eq("a\n- c*b*\n\n    d\n")
     end
 
     it "rejects a move without one target outside the node" do
@@ -940,6 +1090,10 @@ RSpec.describe Beid do
       expect(replaced("# a\n", :heading, "1. Intro").to_s).to eq("# 1. Intro\n")
       expect(replaced("&copy; a\n", :text, "&copy; &#65;").each_node(:text).first.text).to eq("&copy; &#65;")
       expect(replaced("a\nb\n", :text, "- x").to_s).to eq("\\- x\nb\n")
+      parsed = Beid::Document.parse("*a* b\nc")
+      middle, following = parsed.root.children.first.children.values_at(1, 3)
+      expect(described_class.replace_text(parsed, middle, "- x").to_s).to eq("*a*- x\nc")
+      expect(described_class.replace_text(parsed, following, "- x").to_s).to eq("*a* b\n\\- x")
     end
 
     it "keeps a URL in replacement text from taking in escapes or the Markdown after it" do
@@ -948,6 +1102,11 @@ RSpec.describe Beid do
       edited = replaced("a**b**\n", :text, "https://a.test")
       expect(edited.to_s).to eq("https\\://a.test**b**\n")
       expect(edited.each_node(:text).map(&:text)).to eq(%w[https://a.test b])
+      expect(replaced("a\n", :paragraph, "http://b.c").to_s).to eq("http://b.c\n")
+      expect(replaced("a\n", :paragraph, "_www.b.c").to_s).to eq("\\_www\\.b.c\n")
+      expect(replaced("*a*(http://b.c)\n", :text, "d").to_s).to eq("*d*(http://b.c)\n")
+      expect(replaced("a (http://b.c)\n", :text, "d (").to_s).to eq("d (http://b.c)\n")
+      expect(replaced("<http://a.b> c\n", :text, "http://d_e").to_s).to eq("<http://d_e> c\n")
     end
 
     it "changes the destination of a bare link" do
@@ -1012,6 +1171,8 @@ RSpec.describe Beid do
       parsed = Beid::Document.parse("last")
 
       expect(described_class.insert_after(parsed, parsed.root.children.first, "new").to_s).to eq("last\n\nnew")
+      parsed = Beid::Document.parse("  indented\n")
+      expect(described_class.insert_after(parsed, parsed.root.children.first, "new").to_s).to eq("  indented\n\nnew")
     end
 
     it "rejects foreign nodes, unsupported attributes, and invalid heading levels" do
@@ -1028,6 +1189,9 @@ RSpec.describe Beid do
       expect { described_class.set_attribute(document, document.root.children.first, :level, 7) }.to raise_error(ArgumentError)
       expect { described_class.set_attribute(document, paragraph, :unknown, "x") }.to raise_error(ArgumentError)
       expect { described_class.set_directive(document, paragraph, :layout, "x") }.to raise_error(ArgumentError)
+      parsed = Beid::Document.parse("::: a\n:::\n\n<https://a.test>\n")
+      expect { described_class.set_directive(parsed, parsed.root.children.first, :layout, "x") }.to raise_error(ArgumentError, /HTML directive/)
+      expect { described_class.set_attribute(parsed, parsed.each_node(:link).first, :destination, "a b") }.to raise_error(ArgumentError, /spaces/)
       expect { described_class.edit_range(document, paragraph, 0...paragraph.range.end, "x") }.to raise_error(ArgumentError)
       link = document.each_node(:link).first
       expect { described_class.set_attribute(document, link, :destination, "a\nb") }.to raise_error(ArgumentError)
