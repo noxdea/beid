@@ -729,6 +729,10 @@ RSpec.describe Beid do
           "list 0...13 \"-\" start=0 [list_item 0...13 \"-\" content=2...3 start=nil checked=nil [paragraph 2...4 content=2...3 [text 2...3 text=\"a\"], code_block 7...13 \"    \" text=\"c\\n\"]]",
           'paragraph 13...14 content=13...14 [text 13...14 text="b"]'
         ],
+        "100. a\n\n\tb" => [
+          'ordered_list 0...7 "100." start=100 [list_item 0...7 "100." content=5...6 start=100 checked=nil [paragraph 5...7 content=5...6 [text 5...6 text="a"]]]',
+          'code_block 8...10 "    " text="b"'
+        ],
         ">\t\tcode" => ['block_quote 0...7 ">" [code_block 2...7 "    " text="  code"]'],
         " >\t\tx" => ['block_quote 0...5 ">" [code_block 3...5 "    " text=" x"]'],
         "> - a\n>\n>  \t    c" => ['block_quote 0...17 ">" [list 2...17 "-" start=0 [list_item 2...17 "-" content=4...5 start=nil checked=nil [paragraph 4...6 content=4...5 [text 4...5 text="a"], code_block 12...17 "    " text="c"]]]']
