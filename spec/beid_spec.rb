@@ -603,6 +603,9 @@ RSpec.describe Beid do
         .to eq([%w[https://a.test/x_y_z*q*r https://a.test/x_y_z*q*r], %w[www.b.test http://www.b.test], %w[c.d+e@f.test mailto:c.d+e@f.test]])
       expect(urls.call("https://a.test/b; https://a.test/?a&b;; www.a.test/1;)")).to eq(%w[https://a.test/b https://a.test/?a www.a.test/1])
       expect(urls.call("(https://a.test/b_(c)) https://a.test/?q=1&copy; https://a.test/d<b>")).to eq(%w[https://a.test/b_(c) https://a.test/?q=1 https://a.test/d])
+      emphasized = described_class.parse("a _b_ https://a.test")
+      expect(emphasized.each_node(:emphasis).count).to eq(1)
+      expect(urls.call("[https://a.test/ b")).to eq([])
       expect(urls.call("**https://a.test** _http://localhost:3000/x_ \u898bhttps://b.test\u3000c")).to eq(%w[https://a.test http://localhost:3000/x https://b.test])
       expect(urls.call("xhttps://a.test xwww.a.test http://a_b.test www. a@b a@b.c- xmpp:a@b `www.a.test`")).to eq([])
       expect(urls.call("ftp://a.test/b. www._a.b.test http://\u{1f344}.test/ /a@b.test a@b@c.test")).to eq(["ftp://a.test/b", "www._a.b.test", "http://\u{1f344}.test/", "a@b.test", "b@c.test"])
@@ -633,6 +636,17 @@ RSpec.describe Beid do
       ["2. b\n", "- \n", "<b>\n"].zip(%i[ordered_list list html_block]).each do |source, type|
         expect(types.call("| a |\n|---|\n| 1 |\n#{source}")).to eq([:table, type])
       end
+    end
+
+    it "gives list items the content of their first line" do
+      {
+        "- a" => [false, 2...3], "1. a" => [true, 3...4], "-   \n" => [false, 2...2], "-\t\t" => [false, 2...2], "-\t\tfoo" => [false, 2...6]
+      }.each do |source, expected|
+        item = described_class.parse(source).each_node(:list_item).first
+        expect(item.attributes.values_at(:ordered, :content_range)).to eq(expected), source.inspect
+      end
+      nested = described_class.parse("   > - a\n   >\t  b\n")
+      expect(nested.each_node(:text).map { |text| nested.source.byteslice(text.range) }).to eq(%w[a b])
     end
 
     it "reads the first line after a task's checkbox as a paragraph" do
@@ -755,6 +769,8 @@ RSpec.describe Beid do
       expect(mixed.each_node(:block_quote).count).to eq(1)
       siblings = described_class.parse("::: a\n:::\n" * (limit + 1) + "> b")
       expect(siblings.root.children.last.type).to eq(:block_quote)
+      after = described_class.parse("::: a\n:::\n" + "> " * (limit + 1) + "b")
+      expect(after.each_node(:block_quote).count).to eq(limit)
 
       links = [32, 33].map { |depth| described_class.parse("[a](#{"(" * depth}#{")" * depth})").each_node(:link).count }
       expect(links).to eq([1, 0])
@@ -1039,6 +1055,12 @@ RSpec.describe Beid do
       parsed = Beid::Document.parse("a\n*b*- c\n\n    d\n")
       emphasis, last = parsed.root.children.first.children.values_at(2, 3)
       expect(described_class.move(parsed, emphasis, after: last).to_s).to eq("a\n- c*b*\n\n    d\n")
+
+      parsed = Beid::Document.parse("a *b* c\n\nd\n")
+      first, last = parsed.root.children
+      emphasis = first.children[1]
+      expect(described_class.move(parsed, emphasis, after: last).to_s).to eq("a  c\n\nd\n*b*")
+      expect(described_class.move(parsed, last, before: emphasis).to_s).to eq("a d\n*b* c\n\n")
     end
 
     it "rejects a move without one target outside the node" do
